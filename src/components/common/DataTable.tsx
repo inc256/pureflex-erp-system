@@ -30,7 +30,7 @@ export type TableFilter<T> = {
 
 export type SortState = { id: string; dir: "asc" | "desc" };
 
-type SavedView = { sort?: SortState; filters?: Record<string, string> };
+type SavedView = { sort?: SortState | undefined; filters?: Record<string, string> | undefined };
 
 export function DataTable<T>({
   rows,

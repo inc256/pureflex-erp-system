@@ -168,7 +168,7 @@ export async function updateProjectStatus(args: {
     _status_id: args.statusId,
     _description: args.description,
     _kind: args.kind ?? "progress",
-    _override_reason: args.overrideReason ?? undefined,
+    ...(args.overrideReason ? { _override_reason: args.overrideReason } : {}),
   });
   if (error) throw error;
 }

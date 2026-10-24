@@ -92,8 +92,8 @@ export function todayEAT(now: Date = new Date()): string {
 
 /** Whole days from today (EAT) until the given YYYY-MM-DD date. Negative = overdue. */
 export function daysUntil(dateOnly: string, now: Date = new Date()): number {
-  const [y, m, d] = dateOnly.split("-").map(Number);
-  const [ty, tm, td] = todayEAT(now).split("-").map(Number);
+  const [y = 0, m = 1, d = 1] = dateOnly.split("-").map(Number);
+  const [ty = 0, tm = 1, td = 1] = todayEAT(now).split("-").map(Number);
   const target = Date.UTC(y, m - 1, d);
   const today = Date.UTC(ty, tm - 1, td);
   return Math.round((target - today) / 86_400_000);

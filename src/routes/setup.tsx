@@ -41,7 +41,7 @@ function SetupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [businessRole, setBusinessRole] = useState<BusinessRole>("executive_manager");
-  const [errors, setErrors] = useState<{ fullName?: string; email?: string; password?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{ fullName?: string | undefined; email?: string | undefined; password?: string | undefined; form?: string | undefined }>({});
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: FormEvent) => {

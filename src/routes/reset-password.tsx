@@ -30,7 +30,7 @@ function ResetPasswordPage() {
   const [isInvite, setIsInvite] = useState(false);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [errors, setErrors] = useState<{ password?: string; confirm?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{ password?: string | undefined; confirm?: string | undefined; form?: string | undefined }>({});
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -108,7 +108,7 @@ function ResetPasswordPage() {
           </Alert>
         )}
         <Button asChild className="w-full">
-          <Link to="/auth">Back to sign in and request a new link</Link>
+          <Link to="/auth" search={{ redirect: undefined }}>Back to sign in and request a new link</Link>
         </Button>
       </AuthLayout>
     );

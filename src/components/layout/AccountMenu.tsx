@@ -74,7 +74,7 @@ function ChangePasswordDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [errors, setErrors] = useState<{ current?: string; next?: string; confirm?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{ current?: string | undefined; next?: string | undefined; confirm?: string | undefined; form?: string | undefined }>({});
   const [busy, setBusy] = useState(false);
 
   const reset = () => {

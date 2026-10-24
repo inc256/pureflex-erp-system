@@ -12,11 +12,11 @@ export function FormField({
   children,
 }: {
   label: string;
-  htmlFor?: string;
-  required?: boolean;
-  error?: string;
-  hint?: string;
-  className?: string;
+  htmlFor?: string | undefined;
+  required?: boolean | undefined;
+  error?: string | undefined;
+  hint?: string | undefined;
+  className?: string | undefined;
   children: ReactNode;
 }) {
   return (

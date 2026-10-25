@@ -17,7 +17,9 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-      <div className="mb-1 rounded-full bg-muted p-3 text-muted-foreground">{icon ?? <Inbox className="size-5" />}</div>
+      <div className="mb-1 rounded-full bg-muted p-3 text-muted-foreground">
+        {icon ?? <Inbox className="size-5" />}
+      </div>
       <p className="text-sm font-medium text-foreground">{title}</p>
       {description && <p className="max-w-sm text-sm text-muted-foreground">{description}</p>}
       {action && <div className="mt-2">{action}</div>}
@@ -25,9 +27,18 @@ export function EmptyState({
   );
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: (() => void) | undefined }) {
+export function ErrorState({
+  error,
+  onRetry,
+}: {
+  error: unknown;
+  onRetry?: (() => void) | undefined;
+}) {
   return (
-    <div role="alert" className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+    <div
+      role="alert"
+      className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center"
+    >
       <div className="rounded-full bg-danger-soft p-3 text-primary">
         <AlertCircle className="size-5" />
       </div>

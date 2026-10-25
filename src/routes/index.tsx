@@ -1,8 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { supabase } from "@/integrations/supabase/client";
 
-// Internal system: there is no public home page. Send people to the
-// dashboard when signed in, otherwise to sign-in.
+// The UI-only workspace opens directly into its local demo dashboard.
 export const Route = createFileRoute("/")({
   ssr: false,
   head: () => ({
@@ -15,9 +13,8 @@ export const Route = createFileRoute("/")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  beforeLoad: async () => {
-    const { data } = await supabase.auth.getSession();
-    throw redirect({ to: data.session ? "/dashboard" : "/auth", replace: true });
+  beforeLoad: () => {
+    throw redirect({ to: "/dashboard", replace: true });
   },
   component: () => null,
 });

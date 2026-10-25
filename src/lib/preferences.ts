@@ -1,45 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import type { Json } from "@/integrations/supabase/types";
 import { useCurrentUser } from "@/lib/session";
 
-/** Per-user persisted preference (dashboard layout, saved table views, notification settings). */
+/** Per-user UI preferences persisted locally until the backend is reconnected. */
 export function usePreference<T>(key: string, fallback: T) {
   const { data: me } = useCurrentUser();
   const qc = useQueryClient();
   const queryKey = ["preference", me?.id, key];
+  const storageKey = `pureflex-preference:${me?.id ?? "demo"}:${key}`;
 
   const query = useQuery({
     queryKey,
     enabled: Boolean(me?.id),
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("user_preferences")
-        .select("value")
-        .eq("user_id", me!.id)
-        .eq("pref_key", key)
-        .maybeSingle();
-      if (error) throw error;
-      return (data?.value as T | undefined) ?? null;
+      if (typeof window === "undefined") return null;
+      const raw = window.localStorage.getItem(storageKey);
+      return raw ? (JSON.parse(raw) as T) : null;
     },
   });
 
   const save = useMutation({
     mutationFn: async (value: T | null) => {
-      if (!me) throw new Error("Not signed in");
+      if (!me) throw new Error("Demo user is not available.");
+      if (typeof window === "undefined") throw new Error("Local preferences require a browser.");
       if (value === null) {
-        const { error } = await supabase
-          .from("user_preferences")
-          .delete()
-          .eq("user_id", me.id)
-          .eq("pref_key", key);
-        if (error) throw error;
+        window.localStorage.removeItem(storageKey);
         return null;
       }
-      const { error } = await supabase
-        .from("user_preferences")
-        .upsert({ user_id: me.id, pref_key: key, value: value as Json, updated_at: new Date().toISOString() });
-      if (error) throw error;
+      window.localStorage.setItem(storageKey, JSON.stringify(value));
       return value;
     },
     onSuccess: (value) => qc.setQueryData(queryKey, value),

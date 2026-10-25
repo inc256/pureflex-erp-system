@@ -13,6 +13,7 @@ export function safeRedirect(value: unknown, fallback = "/dashboard"): string {
     return fallback;
   }
   if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) return fallback;
-  if (path.startsWith("/auth") || path.startsWith("/reset-password") || path.startsWith("/setup")) return fallback;
+  if (path.startsWith("/auth") || path.startsWith("/reset-password") || path.startsWith("/setup"))
+    return fallback;
   return path;
 }

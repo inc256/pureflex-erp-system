@@ -1,4 +1,7 @@
-export type CsvColumn<T> = { header: string; value: (row: T) => string | number | null | undefined };
+export type CsvColumn<T> = {
+  header: string;
+  value: (row: T) => string | number | null | undefined;
+};
 
 function escapeCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";

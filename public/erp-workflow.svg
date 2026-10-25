@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="980" viewBox="0 0 1440 980" role="img" aria-labelledby="title desc">
+  <title id="title">Pureflex ERP workflow</title>
+  <desc id="desc">Workflow from quotation and project setup through delivery, financial records, review, and project closeout.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8fafc"/>
+      <stop offset="1" stop-color="#edf2f7"/>
+    </linearGradient>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#c8102e"/>
+      <stop offset="1" stop-color="#e23b50"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#182230" flood-opacity=".09"/>
+    </filter>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+      <path d="M2 2 10 6 2 10" fill="none" stroke="#8391a2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      .title{font:700 38px Arial,sans-serif;fill:#17212f}
+      .subtitle{font:400 17px Arial,sans-serif;fill:#637184}
+      .step{font:700 12px Arial,sans-serif;letter-spacing:1.4px;fill:#c8102e}
+      .card-title{font:700 20px Arial,sans-serif;fill:#17212f}
+      .body{font:400 14px Arial,sans-serif;fill:#536174}
+      .small{font:400 12px Arial,sans-serif;fill:#748196}
+      .label{font:700 11px Arial,sans-serif;letter-spacing:1px;fill:#536174}
+      .number{font:700 16px Arial,sans-serif;fill:#fff}
+    </style>
+  </defs>
+  <rect width="1440" height="980" rx="28" fill="url(#bg)"/>
+  <rect x="48" y="46" width="1344" height="8" rx="4" fill="url(#brand)"/>
+  <text x="72" y="112" class="title">Pureflex ERP · How work flows</text>
+  <text x="72" y="146" class="subtitle">From an independent quotation to a delivered, reviewed and documented project.</text>
+
+  <path d="M380 285 H448" fill="none" stroke="#8391a2" stroke-width="3" marker-end="url(#arrow)"/>
+  <path d="M750 285 H818" fill="none" stroke="#8391a2" stroke-width="3" marker-end="url(#arrow)"/>
+  <path d="M1120 285 H1188" fill="none" stroke="#8391a2" stroke-width="3" marker-end="url(#arrow)"/>
+  <path d="M1290 408 V475 H1125" fill="none" stroke="#8391a2" stroke-width="3" marker-end="url(#arrow)"/>
+  <path d="M850 600 H782" fill="none" stroke="#8391a2" stroke-width="3" marker-end="url(#arrow)"/>
+  <path d="M480 600 H412" fill="none" stroke="#8391a2" stroke-width="3" marker-end="url(#arrow)"/>
+
+  <g filter="url(#shadow)">
+    <rect x="80" y="190" width="300" height="218" rx="18" fill="#fff"/>
+    <rect x="80" y="190" width="300" height="7" rx="4" fill="#c8102e"/>
+    <circle cx="112" cy="232" r="19" fill="#c8102e"/><text x="112" y="238" text-anchor="middle" class="number">1</text>
+    <text x="144" y="238" class="step">START · QUOTATION</text>
+    <text x="108" y="280" class="card-title">Prepare an offer</text>
+    <text x="108" y="310" class="body">Create a quotation with or without</text>
+    <text x="108" y="331" class="body">an existing project. Add line items,</text>
+    <text x="108" y="352" class="body">quantity, price, tax and validity.</text>
+    <rect x="108" y="372" width="146" height="23" rx="11" fill="#fff1f2"/>
+    <text x="181" y="388" text-anchor="middle" class="small" fill="#a50d27">Quotations</text>
+
+    <rect x="450" y="190" width="300" height="218" rx="18" fill="#fff"/>
+    <rect x="450" y="190" width="300" height="7" rx="4" fill="#20734a"/>
+    <circle cx="482" cy="232" r="19" fill="#20734a"/><text x="482" y="238" text-anchor="middle" class="number">2</text>
+    <text x="514" y="238" class="step" fill="#20734a">PLAN · PROJECT</text>
+    <text x="478" y="280" class="card-title">Set up the work</text>
+    <text x="478" y="310" class="body">Create or link a project; assign a</text>
+    <text x="478" y="331" class="body">reference, customer, lead, dates</text>
+    <text x="478" y="352" class="body">and budget. Plan tasks and milestones.</text>
+    <rect x="478" y="372" width="205" height="23" rx="11" fill="#eaf6ef"/>
+    <text x="580" y="388" text-anchor="middle" class="small" fill="#20734a">Projects · Tasks</text>
+
+    <rect x="820" y="190" width="300" height="218" rx="18" fill="#fff"/>
+    <rect x="820" y="190" width="300" height="7" rx="4" fill="#2363a8"/>
+    <circle cx="852" cy="232" r="19" fill="#2363a8"/><text x="852" y="238" text-anchor="middle" class="number">3</text>
+    <text x="884" y="238" class="step" fill="#2363a8">EXECUTE · DISCUSS</text>
+    <text x="848" y="280" class="card-title">Track progress</text>
+    <text x="848" y="310" class="body">Update milestones and project status.</text>
+    <text x="848" y="331" class="body">Add comments at every stage to keep</text>
+    <text x="848" y="352" class="body">decisions and updates with the project.</text>
+    <rect x="848" y="372" width="216" height="23" rx="11" fill="#edf4fc"/>
+    <text x="956" y="388" text-anchor="middle" class="small" fill="#2363a8">Discussion · Notifications</text>
+
+    <rect x="1190" y="190" width="190" height="218" rx="18" fill="#fff"/>
+    <rect x="1190" y="190" width="190" height="7" rx="4" fill="#b27612"/>
+    <circle cx="1222" cy="232" r="19" fill="#b27612"/><text x="1222" y="238" text-anchor="middle" class="number">4</text>
+    <text x="1254" y="238" class="step" fill="#93600d">PROCURE</text>
+    <text x="1218" y="280" class="card-title">Order supplies</text>
+    <text x="1218" y="310" class="body">Issue supplier</text>
+    <text x="1218" y="331" class="body">LPOs and track</text>
+    <text x="1218" y="352" class="body">delivery status.</text>
+    <text x="1218" y="388" class="small" fill="#93600d">Supplier LPOs</text>
+
+    <rect x="850" y="490" width="300" height="218" rx="18" fill="#fff"/>
+    <rect x="850" y="490" width="300" height="7" rx="4" fill="#2363a8"/>
+    <circle cx="882" cy="532" r="19" fill="#2363a8"/><text x="882" y="538" text-anchor="middle" class="number">5</text>
+    <text x="914" y="538" class="step" fill="#2363a8">BILL · COLLECT</text>
+    <text x="878" y="580" class="card-title">Record transactions</text>
+    <text x="878" y="610" class="body">Issue invoices and delivery notes.</text>
+    <text x="878" y="631" class="body">Record customer receipts and link</text>
+    <text x="878" y="652" class="body">them to invoices and projects.</text>
+    <rect x="878" y="672" width="232" height="23" rx="11" fill="#edf4fc"/>
+    <text x="994" y="688" text-anchor="middle" class="small" fill="#2363a8">Invoices · Receipts · Delivery</text>
+
+    <rect x="480" y="490" width="300" height="218" rx="18" fill="#fff"/>
+    <rect x="480" y="490" width="300" height="7" rx="4" fill="#c8102e"/>
+    <circle cx="512" cy="532" r="19" fill="#c8102e"/><text x="512" y="538" text-anchor="middle" class="number">6</text>
+    <text x="544" y="538" class="step">REVIEW · APPROVALS</text>
+    <text x="508" y="580" class="card-title">Review and authorize</text>
+    <text x="508" y="610" class="body">Review eligible records, approve,</text>
+    <text x="508" y="631" class="body">return for correction or reject.</text>
+    <text x="508" y="652" class="body">Payment vouchers capture sign-off.</text>
+    <rect x="508" y="672" width="202" height="23" rx="11" fill="#fff1f2"/>
+    <text x="609" y="688" text-anchor="middle" class="small" fill="#a50d27">Approvals · Vouchers</text>
+
+    <rect x="110" y="490" width="300" height="218" rx="18" fill="#fff"/>
+    <rect x="110" y="490" width="300" height="7" rx="4" fill="#20734a"/>
+    <circle cx="142" cy="532" r="19" fill="#20734a"/><text x="142" y="538" text-anchor="middle" class="number">7</text>
+    <text x="174" y="538" class="step" fill="#20734a">CLOSE · RETAIN</text>
+    <text x="138" y="580" class="card-title">Complete the project</text>
+    <text x="138" y="610" class="body">Confirm tasks and delivery, review</text>
+    <text x="138" y="631" class="body">linked records, then close out with</text>
+    <text x="138" y="652" class="body">history, comments and documents.</text>
+    <rect x="138" y="672" width="222" height="23" rx="11" fill="#eaf6ef"/>
+    <text x="249" y="688" text-anchor="middle" class="small" fill="#20734a">Project record · History</text>
+  </g>
+
+  <rect x="80" y="780" width="1300" height="116" rx="18" fill="#17212f"/>
+  <text x="112" y="820" class="label" fill="#e8edf3">AVAILABLE THROUGHOUT</text>
+  <text x="112" y="855" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#fff">Dashboard</text>
+  <text x="280" y="855" font-family="Arial,sans-serif" font-size="14" fill="#ccd5e0">Portfolio overview · linked records · search · notifications · system settings</text>
+  <text x="112" y="879" font-family="Arial,sans-serif" font-size="12" fill="#9eacbd">Documents can be previewed, printed, or downloaded as PDF and DOCX from supported records.</text>
+</svg>

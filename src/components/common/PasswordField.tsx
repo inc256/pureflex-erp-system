@@ -54,7 +54,13 @@ export function PasswordChecklist({ value }: { value: string }) {
       {RULES.map((r) => {
         const ok = r.test(value);
         return (
-          <li key={r.label} className={cn("flex items-center gap-1.5", ok ? "text-success" : "text-muted-foreground")}>
+          <li
+            key={r.label}
+            className={cn(
+              "flex items-center gap-1.5",
+              ok ? "text-success" : "text-muted-foreground",
+            )}
+          >
             {ok ? <Check className="size-3" aria-hidden /> : <X className="size-3" aria-hidden />}
             <span>
               {r.label}

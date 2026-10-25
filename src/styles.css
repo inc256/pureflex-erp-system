@@ -74,6 +74,7 @@
 
 :root {
   --radius: 0.5rem;
+  color-scheme: light;
 
   --background: oklch(0.975 0.002 260);
   --surface: oklch(0.955 0.003 260);
@@ -137,6 +138,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: oklch(0.17 0.008 260);
   --surface: oklch(0.2 0.008 260);
   --foreground: oklch(0.95 0.003 260);
@@ -173,6 +175,79 @@
 @layer base {
   * {
     border-color: var(--color-border);
+  }
+
+  @media print {
+    @page {
+      size: A4;
+      margin: 8mm;
+    }
+
+    body * {
+      visibility: hidden !important;
+    }
+
+    body *:not(.transaction-print-sheet):not(.transaction-print-sheet *):not(
+        :has(.transaction-print-sheet)
+      ) {
+      display: none !important;
+    }
+
+    body *:has(.transaction-print-sheet) {
+      display: contents !important;
+    }
+
+    .transaction-print-sheet,
+    .transaction-print-sheet * {
+      visibility: visible !important;
+    }
+
+    .transaction-print-sheet {
+      position: static !important;
+      width: 194mm !important;
+      max-width: none !important;
+      min-height: 0 !important;
+      height: auto !important;
+      overflow: visible !important;
+      border: 0 !important;
+      border-radius: 0 !important;
+      background: #fff !important;
+      box-shadow: none !important;
+      color: #202633 !important;
+      padding: 8mm !important;
+      font-size: 9pt !important;
+      line-height: 1.25 !important;
+      break-after: auto !important;
+      page-break-after: auto !important;
+    }
+
+    .transaction-print-sheet > * {
+      break-inside: avoid-page;
+    }
+
+    .transaction-print-sheet table {
+      min-width: 0 !important;
+    }
+
+    .transaction-print-sheet thead {
+      display: table-header-group;
+    }
+
+    .transaction-print-sheet tr,
+    .transaction-print-sheet img {
+      break-inside: avoid;
+    }
+
+    .transaction-print-sheet > div,
+    .transaction-print-sheet > header,
+    .transaction-print-sheet > section,
+    .transaction-print-sheet > footer {
+      margin-block: 0.5rem !important;
+    }
+
+    .transaction-print-sheet .overflow-x-auto {
+      overflow: visible !important;
+    }
   }
 
   html {

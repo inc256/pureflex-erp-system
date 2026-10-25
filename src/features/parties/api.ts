@@ -7,7 +7,15 @@ export type PartyKind = "customer" | "supplier";
 export type Party = Database["public"]["Tables"]["customers"]["Row"];
 export type FieldDefinition = Database["public"]["Tables"]["party_field_definitions"]["Row"];
 
-export const PARTY_META: Record<PartyKind, { table: "customers" | "suppliers"; singular: string; plural: string; path: "/customers" | "/suppliers" }> = {
+export const PARTY_META: Record<
+  PartyKind,
+  {
+    table: "customers" | "suppliers";
+    singular: string;
+    plural: string;
+    path: "/customers" | "/suppliers";
+  }
+> = {
   customer: { table: "customers", singular: "Customer", plural: "Customers", path: "/customers" },
   supplier: { table: "suppliers", singular: "Supplier", plural: "Suppliers", path: "/suppliers" },
 };
@@ -36,7 +44,11 @@ export const partyQuery = (kind: PartyKind, id: string) =>
   queryOptions({
     queryKey: partyKeys.detail(kind, id),
     queryFn: async () => {
-      const { data, error } = await supabase.from(PARTY_META[kind].table).select("*").eq("id", id).maybeSingle();
+      const { data, error } = await supabase
+        .from(PARTY_META[kind].table)
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
       if (error) throw error;
       return data as Party | null;
     },
@@ -89,8 +101,16 @@ export async function createParty(kind: PartyKind, input: PartyInput) {
   return data;
 }
 
-export async function updateParty(kind: PartyKind, id: string, version: number, input: Partial<PartyInput> & { is_archived?: boolean; archive_reason?: string | null }) {
-  const payload = { ...input, ...(input.custom_fields ? { custom_fields: input.custom_fields as Json } : {}) };
+export async function updateParty(
+  kind: PartyKind,
+  id: string,
+  version: number,
+  input: Partial<PartyInput> & { is_archived?: boolean; archive_reason?: string | null },
+) {
+  const payload = {
+    ...input,
+    ...(input.custom_fields ? { custom_fields: input.custom_fields as Json } : {}),
+  };
   const { data, error } = await supabase
     .from(PARTY_META[kind].table)
     .update(payload)

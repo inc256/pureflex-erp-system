@@ -25,7 +25,10 @@ export const categoriesQuery = queryOptions({
   queryKey: ["lookup", "project_categories"],
   staleTime: 5 * 60_000,
   queryFn: async () => {
-    const { data, error } = await supabase.from("project_categories").select("*").order("sort_order");
+    const { data, error } = await supabase
+      .from("project_categories")
+      .select("*")
+      .order("sort_order");
     if (error) throw error;
     return data;
   },
@@ -45,7 +48,11 @@ export const companyQuery = queryOptions({
   queryKey: ["lookup", "company"],
   staleTime: 5 * 60_000,
   queryFn: async () => {
-    const { data, error } = await supabase.from("company_settings").select("*").eq("id", 1).single();
+    const { data, error } = await supabase
+      .from("company_settings")
+      .select("*")
+      .eq("id", 1)
+      .single();
     if (error) throw error;
     return data;
   },

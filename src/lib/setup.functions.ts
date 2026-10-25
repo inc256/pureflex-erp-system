@@ -64,7 +64,11 @@ export const bootstrapAdmin = createServerFn({ method: "POST" })
       table_name: "system",
       record_id: userId,
       action: "BOOTSTRAP_ADMIN",
-      new_data: { email: data.email, full_name: data.fullName, roles: ["admin", data.businessRole] },
+      new_data: {
+        email: data.email,
+        full_name: data.fullName,
+        roles: ["admin", data.businessRole],
+      },
       actor_id: userId,
     });
 

@@ -1,5 +1,8 @@
 /** Convert backend/database errors into safe, readable messages. */
-export function errorMessage(error: unknown, fallback = "Something went wrong. Please try again."): string {
+export function errorMessage(
+  error: unknown,
+  fallback = "Something went wrong. Please try again.",
+): string {
   if (!error) return fallback;
   const raw =
     typeof error === "string"

@@ -86,7 +86,11 @@ export function ReasonDialog({
           <Button variant="outline" onClick={() => close(false)} disabled={busy}>
             Cancel
           </Button>
-          <Button variant={destructive ? "destructive" : "default"} onClick={submit} disabled={busy}>
+          <Button
+            variant={destructive ? "destructive" : "default"}
+            onClick={submit}
+            disabled={busy}
+          >
             {busy ? "Saving…" : confirmLabel}
           </Button>
         </DialogFooter>

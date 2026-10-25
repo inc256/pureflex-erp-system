@@ -42,7 +42,9 @@ export const myProjectsQuery = (userId: string) =>
       if (mErr) throw mErr;
       const ids = (memberRows ?? []).map((m) => m.project_id);
       let q = supabase.from("project_overview").select("*").eq("is_archived", false);
-      q = ids.length ? q.or(`lead_id.eq.${userId},id.in.(${ids.join(",")})`) : q.eq("lead_id", userId);
+      q = ids.length
+        ? q.or(`lead_id.eq.${userId},id.in.(${ids.join(",")})`)
+        : q.eq("lead_id", userId);
       const { data, error } = await q.order("deadline");
       if (error) throw error;
       return data;
@@ -53,7 +55,11 @@ export const projectQuery = (id: string) =>
   queryOptions({
     queryKey: projectKeys.detail(id),
     queryFn: async () => {
-      const { data, error } = await supabase.from("project_overview").select("*").eq("id", id).maybeSingle();
+      const { data, error } = await supabase
+        .from("project_overview")
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
       if (error) throw error;
       return data;
     },
@@ -65,7 +71,9 @@ export const projectMembersQuery = (id: string) =>
     queryFn: async () => {
       const { data, error } = await supabase
         .from("project_members")
-        .select("user_id, added_at, profile:profiles!project_members_user_id_fkey(id, full_name, email, job_title, is_active)")
+        .select(
+          "user_id, added_at, profile:profiles!project_members_user_id_fkey(id, full_name, email, job_title, is_active)",
+        )
         .eq("project_id", id);
       if (error) throw error;
       return data;
@@ -110,7 +118,11 @@ export type ProjectInput = {
 };
 
 export async function createProject(input: ProjectInput, memberIds: string[]) {
-  const { data, error } = await supabase.from("projects").insert(input).select("id, reference").single();
+  const { data, error } = await supabase
+    .from("projects")
+    .insert(input)
+    .select("id, reference")
+    .single();
   if (error) throw error;
   if (memberIds.length) {
     const { error: mErr } = await supabase
@@ -201,7 +213,12 @@ export async function duplicateProject(projectId: string, name: string, deadline
   return data as string;
 }
 
-export async function addComment(projectId: string, body: string, eventId: string | null, authorId: string) {
+export async function addComment(
+  projectId: string,
+  body: string,
+  eventId: string | null,
+  authorId: string,
+) {
   const { error } = await supabase
     .from("project_comments")
     .insert({ project_id: projectId, body, event_id: eventId, author_id: authorId });

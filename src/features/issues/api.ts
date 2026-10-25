@@ -44,7 +44,9 @@ export const projectIssuesQuery = (projectId: string) =>
     },
   });
 
-export type IssueWithRefs = Awaited<ReturnType<ReturnType<typeof issuesQuery>["queryFn"] & {}>>[number];
+export type IssueWithRefs = Awaited<
+  ReturnType<ReturnType<typeof issuesQuery>["queryFn"] & {}>
+>[number];
 
 export type IssueInput = {
   project_id: string;
@@ -56,7 +58,11 @@ export type IssueInput = {
 };
 
 export async function createIssue(input: IssueInput) {
-  const { data, error } = await supabase.from("project_issues").insert(input).select("id, reference").single();
+  const { data, error } = await supabase
+    .from("project_issues")
+    .insert(input)
+    .select("id, reference")
+    .single();
   if (error) throw error;
   return data;
 }

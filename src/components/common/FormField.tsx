@@ -32,7 +32,15 @@ export function FormField({
   );
 }
 
-export function FormSection({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function FormSection({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
   return (
     <section className="space-y-4">
       <div>
@@ -45,7 +53,10 @@ export function FormSection({ title, description, children }: { title: string; d
 }
 
 /** Native select styled like shadcn inputs: accessible, works inside dialogs and forms. */
-export function NativeSelect({ className, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+export function NativeSelect({
+  className,
+  ...props
+}: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
       className={cn(

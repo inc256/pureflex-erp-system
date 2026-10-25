@@ -1,7 +1,17 @@
 import type { ReactNode } from "react";
 import { BrandMark } from "@/components/layout/BrandMark";
 
-export function AuthLayout({ title, description, children, footer }: { title: string; description?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+export function AuthLayout({
+  title,
+  description,
+  children,
+  footer,
+}: {
+  title: string;
+  description?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
   return (
     <div className="grid min-h-screen lg:grid-cols-[1fr_minmax(0,520px)]">
       <aside className="relative hidden overflow-hidden bg-sidebar text-sidebar-foreground lg:flex lg:flex-col lg:justify-between lg:p-12">
@@ -11,7 +21,8 @@ export function AuthLayout({ title, description, children, footer }: { title: st
             Projects, billing, purchasing and payments in one controlled system.
           </p>
           <p className="text-sm text-sidebar-muted">
-            Internal access for Pureflex staff. Accounts are created by invitation from your system administrator.
+            Internal access for Pureflex staff. Accounts are created by invitation from your system
+            administrator.
           </p>
         </div>
         <div className="brand-stripe h-1 w-24 rounded-full" aria-hidden />

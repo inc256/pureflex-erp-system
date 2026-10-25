@@ -53,8 +53,24 @@ export async function markAllRead(userId: string) {
 }
 
 export const NOTIFICATION_CATEGORIES = [
-  { key: "issue", label: "Project issues", description: "Assigned to you, severity raised, or resolved" },
-  { key: "deadline", label: "Project deadlines", description: "Upcoming and overdue deadlines on your projects" },
-  { key: "approval", label: "Approvals", description: "Documents waiting for your decision (coming with Approvals)" },
-  { key: "finance", label: "Finance", description: "Overdue receivables and payables (coming with invoicing)" },
+  {
+    key: "issue",
+    label: "Project issues",
+    description: "Assigned to you, severity raised, or resolved",
+  },
+  {
+    key: "deadline",
+    label: "Project deadlines",
+    description: "Upcoming and overdue deadlines on your projects",
+  },
+  {
+    key: "approval",
+    label: "Approvals",
+    description: "Documents waiting for your decision (coming with Approvals)",
+  },
+  {
+    key: "finance",
+    label: "Finance",
+    description: "Overdue receivables and payables (coming with invoicing)",
+  },
 ] as const;

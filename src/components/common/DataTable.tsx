@@ -1,9 +1,26 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, RotateCcw, Save, Search } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  RotateCcw,
+  Save,
+  Search,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { NativeSelect } from "@/components/common/FormField";
 import { EmptyState, ErrorState } from "@/components/common/States";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -82,6 +99,7 @@ export function DataTable<T>({
   const [sort, setSort] = useState<SortState | undefined>(defaultSort);
   const [filterValues, setFilterValues] = useState<Record<string, string>>({});
   const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(pageSize);
   const [appliedSaved, setAppliedSaved] = useState(false);
 
   useEffect(() => {
@@ -114,7 +132,11 @@ export function DataTable<T>({
           if (av === bv) return 0;
           if (av === null || av === undefined) return 1;
           if (bv === null || bv === undefined) return -1;
-          return (typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv))) * dir;
+          return (
+            (typeof av === "number" && typeof bv === "number"
+              ? av - bv
+              : String(av).localeCompare(String(bv))) * dir
+          );
         });
       }
     }
@@ -123,18 +145,27 @@ export function DataTable<T>({
 
   useEffect(() => setPage(0), [search, filterValues, sort]);
 
-  const pageCount = Math.max(1, Math.ceil(processed.length / pageSize));
-  const visible = processed.slice(page * pageSize, page * pageSize + pageSize);
+  const pageCount = Math.max(1, Math.ceil(processed.length / rowsPerPage));
+  const visible = processed.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
 
   const toggleSort = (id: string) => {
-    setSort((s) => (s?.id === id ? { id, dir: s.dir === "asc" ? "desc" : "asc" } : { id, dir: "asc" }));
+    setSort((s) =>
+      s?.id === id ? { id, dir: s.dir === "asc" ? "desc" : "asc" } : { id, dir: "asc" },
+    );
   };
+
+  useEffect(() => {
+    if (page >= pageCount) setPage(pageCount - 1);
+  }, [page, pageCount]);
 
   const exportCsv = () => {
     const cols = columns.filter((c) => c.csv);
     downloadCsv(
       `${exportName ?? "export"}-${new Date().toISOString().slice(0, 10)}`,
-      toCsv(processed, cols.map((c) => ({ header: c.header, value: c.csv! }))),
+      toCsv(
+        processed,
+        cols.map((c) => ({ header: c.header, value: c.csv! })),
+      ),
     );
     toast.success(`Exported ${processed.length} record${processed.length === 1 ? "" : "s"}`);
   };
@@ -159,10 +190,13 @@ export function DataTable<T>({
 
   return (
     <div className="surface-card overflow-hidden">
-      <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:items-center">
+      <div className="flex min-w-0 flex-col gap-3 border-b p-3 2xl:flex-row 2xl:items-center">
         {searchText && (
-          <div className="relative w-full lg:max-w-xs">
-            <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <div className="relative w-full min-w-0 2xl:max-w-xs">
+            <Search
+              className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -172,14 +206,14 @@ export function DataTable<T>({
             />
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
           {filters.map((f) => (
             <NativeSelect
               key={f.id}
               aria-label={f.label}
               value={filterValues[f.id] ?? ""}
               onChange={(e) => setFilterValues((v) => ({ ...v, [f.id]: e.target.value }))}
-              className="h-9 w-auto min-w-36"
+              className="h-9 w-full min-w-0 sm:w-auto sm:min-w-36"
             >
               <option value="">{f.label}: All</option>
               {f.options.map((o) => (
@@ -197,7 +231,7 @@ export function DataTable<T>({
                 const id = e.target.value;
                 setSort(id ? { id, dir: "asc" } : undefined);
               }}
-              className="h-9 w-auto min-w-36"
+              className="h-9 w-full min-w-0 sm:w-auto sm:min-w-36"
             >
               {customSorts.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -214,7 +248,7 @@ export function DataTable<T>({
             </NativeSelect>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 2xl:ml-auto">
           {toolbar}
           {viewKey && (
             <>
@@ -227,7 +261,12 @@ export function DataTable<T>({
             </>
           )}
           {exportName && (
-            <Button variant="outline" size="sm" onClick={exportCsv} disabled={processed.length === 0}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={exportCsv}
+              disabled={processed.length === 0}
+            >
               <Download /> Export CSV
             </Button>
           )}
@@ -246,16 +285,26 @@ export function DataTable<T>({
         rows.length === 0 ? (
           <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
         ) : (
-          <EmptyState title="No matching records" description="Try a different search or clear the filters." />
+          <EmptyState
+            title="No matching records"
+            description="Try a different search or clear the filters."
+          />
         )
       ) : (
         <>
-          <div className="overflow-x-auto">
+          <div className="max-h-[min(70vh,48rem)] min-w-0 overflow-auto overscroll-contain">
             <Table>
-              <TableHeader>
+              <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
                   {columns.map((c) => (
-                    <TableHead key={c.id} className={cn("whitespace-nowrap text-xs uppercase tracking-wide", c.hideOnMobile && "hidden md:table-cell", c.className)}>
+                    <TableHead
+                      key={c.id}
+                      className={cn(
+                        "whitespace-nowrap text-xs uppercase tracking-wide",
+                        c.hideOnMobile && "hidden md:table-cell",
+                        c.className,
+                      )}
+                    >
                       {c.sortValue ? (
                         <button
                           type="button"
@@ -265,7 +314,11 @@ export function DataTable<T>({
                         >
                           {c.header}
                           {sort?.id === c.id ? (
-                            sort.dir === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />
+                            sort.dir === "asc" ? (
+                              <ArrowUp className="size-3" />
+                            ) : (
+                              <ArrowDown className="size-3" />
+                            )
                           ) : (
                             <ArrowUpDown className="size-3 opacity-40" />
                           )}
@@ -275,7 +328,11 @@ export function DataTable<T>({
                       )}
                     </TableHead>
                   ))}
-                  {hasActions && <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>}
+                  {hasActions && (
+                    <TableHead className="w-10">
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -286,12 +343,22 @@ export function DataTable<T>({
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
                   >
                     {columns.map((c) => (
-                      <TableCell key={c.id} className={cn("align-top", c.hideOnMobile && "hidden md:table-cell", c.className)}>
+                      <TableCell
+                        key={c.id}
+                        className={cn(
+                          "align-top",
+                          c.hideOnMobile && "hidden md:table-cell",
+                          c.className,
+                        )}
+                      >
                         {c.cell(row)}
                       </TableCell>
                     ))}
                     {hasActions && (
-                      <TableCell className="align-top" onClick={(e) => e.stopPropagation()}>
+                      <TableCell
+                        className="min-w-24 align-top"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {rowActions!(row)}
                       </TableCell>
                     )}
@@ -300,13 +367,41 @@ export function DataTable<T>({
               </TableBody>
             </Table>
           </div>
-          <div className="flex items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-            <span>
-              {processed.length} record{processed.length === 1 ? "" : "s"}
-              {processed.length !== rows.length && ` (of ${rows.length})`}
-            </span>
-            <div className="flex items-center gap-1">
-              <Button variant="ghost" size="icon" onClick={() => setPage((p) => p - 1)} disabled={page === 0} aria-label="Previous page">
+          <div className="flex flex-col gap-2 border-t px-3 py-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+              <span>
+                {processed.length === 0
+                  ? "0 records"
+                  : `${page * rowsPerPage + 1}–${Math.min((page + 1) * rowsPerPage, processed.length)} of ${processed.length}`}
+                {processed.length !== rows.length && ` (filtered from ${rows.length})`}
+              </span>
+              <label className="flex items-center gap-1.5">
+                Rows
+                <NativeSelect
+                  aria-label="Rows per page"
+                  value={String(rowsPerPage)}
+                  onChange={(event) => {
+                    setRowsPerPage(Number(event.target.value));
+                    setPage(0);
+                  }}
+                  className="h-8 min-w-16 px-2"
+                >
+                  {[10, 20, 50, 100].map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </label>
+            </div>
+            <div className="flex items-center justify-between gap-1 sm:justify-end">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setPage((p) => p - 1)}
+                disabled={page === 0}
+                aria-label="Previous page"
+              >
                 <ChevronLeft />
               </Button>
               <span className="tabular">

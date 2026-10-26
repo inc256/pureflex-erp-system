@@ -2,7 +2,6 @@ import {
   LayoutDashboard,
   Bell,
   FolderKanban,
-  ListChecks,
   FileText,
   Receipt,
   Wallet,
@@ -11,6 +10,7 @@ import {
   PackageCheck,
   ClipboardCheck,
   Settings,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -43,10 +43,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "Project progress",
-    items: [
-      { title: "Projects", url: "/projects", icon: FolderKanban, status: "demo" },
-      { title: "Tasks & Milestones", url: "/tasks", icon: ListChecks, status: "demo" },
-    ],
+    items: [{ title: "Projects", url: "/projects", icon: FolderKanban, status: "demo" }],
   },
   {
     label: "Transactions",
@@ -60,7 +57,10 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "Administration",
-    items: [{ title: "System Settings", url: "/settings", icon: Settings, status: "demo" }],
+    items: [
+      { title: "User Management", url: "/users", icon: UsersRound, status: "demo" },
+      { title: "System Settings", url: "/settings", icon: Settings, status: "demo" },
+    ],
   },
 ];
 

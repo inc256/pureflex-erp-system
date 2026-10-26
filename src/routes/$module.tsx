@@ -1,5 +1,5 @@
 import { createFileRoute, notFound, useRouter, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Archive,
   ArrowLeft,
@@ -20,7 +20,7 @@ import { DataTable, type Column, type TableFilter } from "@/components/common/Da
 import { ImportCsvDialog } from "@/components/common/ImportCsvDialog";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
-import { TransactionDocument } from "@/components/common/TransactionDocument";
+import { LineItemsDisplay, TransactionDocument } from "@/components/common/TransactionDocument";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -37,19 +37,23 @@ import {
   DEMO_MODULES,
   addProjectComment,
   archiveDemoRecord,
+  calculateReceiptOutstandingBalance,
   getDemoRecords,
   getProjectComments,
   saveDemoRecord,
   useProjectComments,
   useDemoRecords,
+  getExchangeRateToUGX,
   type DemoField,
   type DemoModule,
   type DemoRecord,
+  type ProjectUpdate,
 } from "@/lib/demo-store";
 import { formatDate, formatDateTime, formatMoney, todayEAT } from "@/lib/format";
 import {
   createTransactionDocument,
   TRANSACTION_DOCUMENT_MODULES,
+  type TransactionDocumentModel,
 } from "@/lib/transaction-documents";
 
 export const Route = createFileRoute("/$module")({
@@ -61,7 +65,6 @@ export const Route = createFileRoute("/$module")({
 });
 const IMPORTABLE_MODULES = new Set([
   "projects",
-  "tasks",
   "issues",
   "customers",
   "suppliers",
@@ -80,7 +83,6 @@ const IMPORTABLE_MODULES = new Set([
 ]);
 const PAGE_DETAIL_MODULES = new Set([
   "quotations",
-  "tasks",
   "customer-orders",
   "invoices",
   "receipts",
@@ -88,6 +90,7 @@ const PAGE_DETAIL_MODULES = new Set([
   "payment-vouchers",
   "deliveries",
 ]);
+const SETTINGS_RATE_MODULES = new Set(["quotations", "invoices", "lpos"]);
 
 function ModuleRoute() {
   const { module: moduleKey } = Route.useParams();
@@ -128,7 +131,7 @@ function ModulePage({ module }: { module: DemoModule }) {
 
   const visibleRecords = records.filter((row) => row.archived === showArchived);
   const filters: TableFilter<DemoRecord>[] = [
-    ...(module.action === "audit"
+    ...(module.action === "audit" || !module.statuses.length
       ? []
       : [
           {
@@ -418,6 +421,71 @@ function ModulePage({ module }: { module: DemoModule }) {
     setDecisionTarget(null);
   }
 
+  function changeRecordStatus(record: DemoRecord, status: string) {
+    if (!module.statuses.includes(status) || status === record.status) return undefined;
+
+    if (
+      module.key === "issues" &&
+      ["Resolved", "Closed"].includes(status) &&
+      !record.description.trim()
+    ) {
+      toast.error("Resolution notes are required before resolving or closing an issue.");
+      return undefined;
+    }
+
+    if (module.key === "projects" && status === "Completed") {
+      const openDeliveries = getDemoRecords("deliveries").filter(
+        (delivery) => delivery.project === record.title && delivery.status !== "Delivered",
+      );
+      const hasHandoverEvidence = getDemoRecords("documents").some(
+        (document) =>
+          document.counterparty.includes(record.title) &&
+          /handover/i.test(`${document.title} ${document.category}`),
+      );
+      if (openDeliveries.length || !hasHandoverEvidence) {
+        const checks = [
+          openDeliveries.length ? `${openDeliveries.length} outstanding delivery(ies)` : "",
+          !hasHandoverEvidence ? "no handover evidence" : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
+        toast.error(`Resolve project completion checks before marking complete: ${checks}.`);
+        return undefined;
+      }
+    }
+
+    if (module.key === "projects" && status === "Cancelled") {
+      const dependencies = ["invoices", "supplier-invoices", "lpos", "deliveries"]
+        .flatMap((key) => getDemoRecords(key))
+        .filter(
+          (linked) =>
+            linked.project === record.title &&
+            !["Paid", "Delivered", "Closed", "Void"].includes(linked.status),
+        );
+      if (dependencies.length) {
+        toast.error(
+          `${dependencies.length} linked financial or delivery record(s) must be resolved before cancellation.`,
+        );
+        return undefined;
+      }
+    }
+
+    const values: Partial<DemoRecord> = { status };
+    if (module.key === "projects") {
+      const update: ProjectUpdate = {
+        id: globalThis.crypto?.randomUUID?.() ?? `project-update-${Date.now()}`,
+        type: "Progress",
+        status,
+        text: `Status changed to ${status}.`,
+        createdAt: new Date().toISOString(),
+      };
+      values.scopeProgress = JSON.stringify([...readProjectUpdates(record), update]);
+    }
+    const updated = saveDemoRecord(module.key, values, record.id);
+    toast.success(`Status changed to ${status}.`);
+    return updated;
+  }
+
   function archive() {
     if (!archiveTarget) return;
     if (!archiveReason.trim()) {
@@ -448,6 +516,7 @@ function ModulePage({ module }: { module: DemoModule }) {
           setEditing(project);
           router.history.push("/projects");
         }}
+        onStatusChange={changeRecordStatus}
         onOpenLinked={(key, recordId) => {
           const detailQuery = PAGE_DETAIL_MODULES.has(key)
             ? `?record=${encodeURIComponent(recordId)}&fromProject=${encodeURIComponent(selectedProjectId)}`
@@ -475,6 +544,7 @@ function ModulePage({ module }: { module: DemoModule }) {
           setEditing(record);
           router.history.push(`/${module.key}`);
         }}
+        onStatusChange={changeRecordStatus}
       />
     );
   }
@@ -526,24 +596,6 @@ function ModulePage({ module }: { module: DemoModule }) {
         }
       />
 
-      {["customers", "suppliers", "users"].includes(module.key) && (
-        <p className="rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-foreground">
-          Demo safety: do not enter real tax, banking, personal, or account credentials. All entries
-          are stored unencrypted in this browser.
-        </p>
-      )}
-      {module.key === "users" && (
-        <p className="rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm text-info">
-          User, role and access changes are sample records only. They do not invite users, grant
-          permissions or change authentication in this local demo.
-        </p>
-      )}
-      {module.key === "settings" && (
-        <p className="rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm text-info">
-          Settings are editable local reference values. They do not configure live accounting,
-          numbering, approvals or security.
-        </p>
-      )}
       {module.action === "document" && (
         <p className="rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-foreground">
           Local demo mode stores document metadata only. File content, preview, and secure downloads
@@ -621,24 +673,29 @@ function ModulePage({ module }: { module: DemoModule }) {
           </DialogHeader>
           {details && (
             <div className="space-y-5">
+              {module.action !== "approval" && module.statuses.length > 0 && !details.archived && (
+                <RecordStatusControl
+                  module={module}
+                  record={details}
+                  onStatusChange={(status) => {
+                    const updated = changeRecordStatus(details, status);
+                    if (updated) setDetails(updated);
+                  }}
+                />
+              )}
               {transactionDocument && <TransactionDocument model={transactionDocument} />}
-              <div className="grid gap-3 sm:grid-cols-2">
-                {module.fields.map((field) => (
-                  <div key={field.key} className="min-w-0 rounded-md border p-3">
-                    <p className="text-xs text-muted-foreground">{field.label}</p>
-                    <p className="mt-1 break-words text-sm font-medium">
-                      {field.key === "amount"
-                        ? formatMoney(
-                            Number(details[field.key] || 0),
-                            String(details.currency || "UGX"),
-                          )
-                        : field.key === "date" || field.key === "dueDate" || field.type === "date"
-                          ? formatDate(String(details[field.key] || ""))
-                          : String(details[field.key] ?? "—") || "—"}
-                    </p>
-                  </div>
-                ))}
-              </div>
+              <DetailList
+                items={module.fields.map((field) => ({
+                  key: field.key,
+                  label: field.label,
+                  value: formatRecordField(
+                    details,
+                    field,
+                    transactionDocument,
+                    module.key === "quotations",
+                  ),
+                }))}
+              />
               <section>
                 <h3 className="mb-2 text-sm font-semibold">Record history</h3>
                 <ol className="space-y-2">
@@ -746,18 +803,48 @@ function ModulePage({ module }: { module: DemoModule }) {
   );
 }
 
+function RecordStatusControl({
+  module,
+  record,
+  onStatusChange,
+}: {
+  module: DemoModule;
+  record: DemoRecord;
+  onStatusChange: (status: string) => DemoRecord | undefined;
+}) {
+  return (
+    <label className="flex items-center gap-2">
+      <span className="sr-only">Change status</span>
+      <select
+        aria-label="Change status"
+        value={record.status}
+        onChange={(event) => onStatusChange(event.target.value)}
+        className="h-9 min-w-36 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+      >
+        {[...new Set([record.status, ...module.statuses])].map((status) => (
+          <option key={status} value={status}>
+            {status}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function RecordDetailPage({
   module,
   record,
   fromProjectId,
   onBack,
   onEdit,
+  onStatusChange,
 }: {
   module: DemoModule;
   record: DemoRecord | undefined;
   fromProjectId: string | null;
   onBack: () => void;
   onEdit: (record: DemoRecord) => void;
+  onStatusChange: (record: DemoRecord, status: string) => DemoRecord | undefined;
 }) {
   const transactionDocument =
     record && TRANSACTION_DOCUMENT_MODULES.has(module.key)
@@ -783,7 +870,20 @@ function RecordDetailPage({
             ? `${record.reference} · ${record.counterparty || module.title}`
             : "This record may have been removed from the local register."
         }
-        meta={record ? <StatusBadge label={record.status} tone="neutral" /> : undefined}
+        meta={
+          record ? (
+            <>
+              {module.statuses.length > 0 && <StatusBadge label={record.status} tone="neutral" />}
+              {!record.archived && module.action !== "approval" && module.statuses.length > 0 && (
+                <RecordStatusControl
+                  module={module}
+                  record={record}
+                  onStatusChange={(status) => onStatusChange(record, status)}
+                />
+              )}
+            </>
+          ) : undefined
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={onBack}>
@@ -838,24 +938,22 @@ function RecordDetailPage({
         <div
           className={
             transactionDocument
-              ? "grid min-w-0 items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_210mm]"
+              ? "transaction-document-layout grid min-w-0 items-start gap-5"
               : "space-y-5"
           }
         >
-          <div className="grid min-w-0 content-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {module.fields.map((field) => (
-              <div key={field.key} className="min-w-0 rounded-md border bg-card p-3">
-                <p className="text-xs text-muted-foreground">{field.label}</p>
-                <p className="mt-1 break-words whitespace-pre-wrap text-sm font-medium">
-                  {field.key === "amount"
-                    ? formatMoney(Number(record[field.key] || 0), String(record.currency || "UGX"))
-                    : field.key === "date" || field.key === "dueDate" || field.type === "date"
-                      ? formatDate(String(record[field.key] || ""))
-                      : String(record[field.key] ?? "—") || "—"}
-                </p>
-              </div>
-            ))}
-          </div>
+          <DetailList
+            items={module.fields.map((field) => ({
+              key: field.key,
+              label: field.label,
+              value: formatRecordField(
+                record,
+                field,
+                transactionDocument,
+                module.key === "quotations",
+              ),
+            }))}
+          />
           {transactionDocument && (
             <aside className="min-w-0 2xl:sticky 2xl:top-20">
               <TransactionDocument model={transactionDocument} />
@@ -872,17 +970,25 @@ function ProjectDetailPage({
   focusComment,
   onBack,
   onEdit,
+  onStatusChange,
   onOpenLinked,
 }: {
   project: DemoRecord | undefined;
   focusComment: boolean;
   onBack: () => void;
   onEdit: (project: DemoRecord) => void;
+  onStatusChange: (record: DemoRecord, status: string) => DemoRecord | undefined;
   onOpenLinked: (moduleKey: string, recordId: string) => void;
 }) {
   const [comment, setComment] = useState("");
+  const [taggedUser, setTaggedUser] = useState("");
   const comments = useProjectComments(project?.id ?? "");
+  const users = useDemoRecords("users").filter(
+    (user) => !user.archived && user.status === "Active",
+  );
   const linkedGroups = project ? projectLinkedGroups(project) : [];
+  const projectFields = DEMO_MODULES.find((item) => item.key === "projects")?.fields ?? [];
+  const projectUpdates = project ? readProjectUpdates(project) : [];
   const timeline = project
     ? [
         ...project.history.map((event) => ({
@@ -906,8 +1012,9 @@ function ProjectDetailPage({
 
   const submitComment = () => {
     if (!project || !comment.trim()) return;
-    addProjectComment(project.id, comment);
+    addProjectComment(project.id, comment, taggedUser || undefined);
     setComment("");
+    setTaggedUser("");
     toast.success("Comment added to the project in this browser.");
   };
 
@@ -925,7 +1032,20 @@ function ProjectDetailPage({
             ? `${project.reference} · ${project.counterparty || "No customer linked"}`
             : "This project may have been removed from the local demo data."
         }
-        meta={project ? <StatusBadge label={project.status} tone="neutral" /> : undefined}
+        meta={
+          project ? (
+            <>
+              {project.status && <StatusBadge label={project.status} tone="neutral" />}
+              {!project.archived && (
+                <RecordStatusControl
+                  module={DEMO_MODULES.find((item) => item.key === "projects")!}
+                  record={project}
+                  onStatusChange={(status) => onStatusChange(project, status)}
+                />
+              )}
+            </>
+          ) : undefined
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={onBack}>
@@ -976,26 +1096,51 @@ function ProjectDetailPage({
         }
       />
       {project && (
-        <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,24rem)]">
-          <div className="min-w-0 space-y-5">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Summary label="Project reference" value={project.reference} />
-              <Summary label="Customer" value={project.counterparty || "—"} />
-              <Summary label="Start date" value={formatDate(project.date)} />
-              <Summary label="Deadline" value={formatDate(project.dueDate)} />
-              <Summary
-                label="Budget"
-                value={formatMoney(project.amount, project.currency || "UGX")}
-              />
-              <Summary label="Project lead" value={project.owner || "—"} />
-              <Summary label="Category" value={project.category || "—"} />
-            </div>
-            {project.description && (
+        <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(24rem,1.05fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-5 xl:col-start-2 xl:row-start-1">
+            <DetailList
+              items={projectFields
+                .filter((field) => field.key !== "scopeProgress")
+                .map((field) => ({
+                  key: field.key,
+                  label: field.label,
+                  value:
+                    field.key === "project" &&
+                    [project.title, project.reference].includes(String(project[field.key] ?? ""))
+                      ? "—"
+                      : field.key === "amount"
+                        ? formatMoney(Number(project[field.key] || 0), project.currency || "UGX")
+                        : field.key === "date" || field.key === "dueDate"
+                          ? formatDate(String(project[field.key] || ""))
+                          : String(project[field.key] ?? "—") || "—",
+                }))}
+            />
+            {projectUpdates.length > 0 && (
               <section className="rounded-lg border bg-card p-4">
-                <h2 className="text-sm font-semibold">Scope and progress</h2>
-                <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
-                  {project.description}
-                </p>
+                <h2 className="mb-3 text-sm font-semibold">Scope and progress history</h2>
+                <ol className="space-y-3">
+                  {projectUpdates.map((update) => (
+                    <li key={update.id} className="rounded-md border bg-background p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-semibold">{update.type}</span>
+                        <span className="flex items-center gap-2">
+                          {update.type === "Progress" && (
+                            <StatusBadge label={update.status} tone="neutral" />
+                          )}
+                          <time
+                            className="text-xs text-muted-foreground"
+                            dateTime={update.createdAt}
+                          >
+                            {formatDate(update.createdAt)}
+                          </time>
+                        </span>
+                      </div>
+                      <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
+                        {update.text}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
               </section>
             )}
             <section className="rounded-lg border bg-card p-4">
@@ -1029,8 +1174,8 @@ function ProjectDetailPage({
               </div>
             </section>
           </div>
-          <aside className="min-w-0 xl:sticky xl:top-20">
-            <section className="space-y-3 rounded-xl border border-primary/30 bg-primary-soft/40 p-4 sm:p-5">
+          <aside className="min-w-0 xl:sticky xl:top-20 xl:col-start-1 xl:row-start-1">
+            <section className="space-y-4 rounded-xl border border-primary/30 bg-primary-soft/40 p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="flex items-center gap-2 text-base font-semibold">
@@ -1043,7 +1188,7 @@ function ProjectDetailPage({
                 </div>
                 <StatusBadge label={project.status} tone="neutral" />
               </div>
-              <ol className="max-h-56 space-y-2 overflow-y-auto">
+              <ol className="max-h-[min(55vh,36rem)] space-y-3 overflow-y-auto">
                 {comments.map((item) => (
                   <li key={item.id} className="rounded-lg border bg-card p-3">
                     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
@@ -1052,6 +1197,16 @@ function ProjectDetailPage({
                         {item.stage} · {formatDateTime(item.createdAt)}
                       </span>
                     </div>
+                    {item.taggedUser && (
+                      <div className="mb-2">
+                        <span
+                          aria-label={`To ${item.taggedUser}`}
+                          className="inline-flex items-center rounded-full border border-primary/40 bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground shadow-sm"
+                        >
+                          To {item.taggedUser}
+                        </span>
+                      </div>
+                    )}
                     <p className="whitespace-pre-wrap text-sm">{item.body}</p>
                   </li>
                 ))}
@@ -1076,6 +1231,22 @@ function ProjectDetailPage({
                       }
                     }}
                   />
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    Tag a user (optional)
+                    <select
+                      aria-label="Tag a user"
+                      value={taggedUser}
+                      onChange={(event) => setTaggedUser(event.target.value)}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    >
+                      <option value="">No user tagged</option>
+                      {users.map((user) => (
+                        <option key={user.id} value={user.title}>
+                          {user.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-muted-foreground">Tip: Ctrl + Enter to post</span>
                     <Button onClick={submitComment} disabled={!comment.trim()}>
@@ -1109,30 +1280,118 @@ function RecordFormDialog({
 }) {
   const open = creating || Boolean(record);
   const projects = useDemoRecords("projects").filter((project) => !project.archived);
+  const invoiceRecords = useDemoRecords("invoices");
+  const invoices = useMemo(
+    () => invoiceRecords.filter((invoice) => !invoice.archived),
+    [invoiceRecords],
+  );
+  const sourceQuotations = useDemoRecords("quotations").filter((quotation) => !quotation.archived);
+  const customerOrders = useDemoRecords("customer-orders").filter((order) => !order.archived);
+  const users = useDemoRecords("users").filter(
+    (user) => !user.archived && user.status === "Active",
+  );
+  const settings = useDemoRecords("settings");
   const [values, setValues] = useState<Partial<DemoRecord>>({});
   const [formError, setFormError] = useState("");
   const customerProjectModules = new Set([
+    "projects",
     "quotations",
     "customer-orders",
     "invoices",
     "receipts",
+    "lpos",
+    "payment-vouchers",
+    "deliveries",
     "credit-notes",
     "refunds",
   ]);
   const selectedProject = String(values.project ?? "");
-  const projectOptions =
-    module.key === "projects"
-      ? []
-      : [
-          ...projects.map((project) => project.title),
-          ...(selectedProject && !projects.some((project) => project.title === selectedProject)
-            ? [selectedProject]
-            : []),
-        ];
+  const selectedInvoice = String(values.invoiceAllocation ?? "");
+  const availableProjects = projects.filter(
+    (project) => module.key !== "projects" || project.id !== record?.id,
+  );
+  const projectOptions = [
+    ...availableProjects.map((project) => project.title),
+    ...(selectedProject && !availableProjects.some((project) => project.title === selectedProject)
+      ? [selectedProject]
+      : []),
+  ];
   const projectOptionLabels = Object.fromEntries([
-    ...projects.map((project) => [project.title, `${project.reference} · ${project.title}`]),
-    ...(selectedProject && !projects.some((project) => project.title === selectedProject)
+    ...availableProjects.map((project) => [
+      project.title,
+      `${project.reference} · ${project.title}`,
+    ]),
+    ...(selectedProject && !availableProjects.some((project) => project.title === selectedProject)
       ? [[selectedProject, `${selectedProject} · inactive / archived`]]
+      : []),
+  ]);
+  const relatedInvoices = invoices;
+  const invoiceOptions = [
+    ...relatedInvoices.map((invoice) => invoice.reference),
+    ...(selectedInvoice && !relatedInvoices.some((invoice) => invoice.reference === selectedInvoice)
+      ? [selectedInvoice]
+      : []),
+  ];
+  const invoiceOptionLabels = Object.fromEntries([
+    ...relatedInvoices.map((invoice) => [
+      invoice.reference,
+      `${invoice.reference} · ${invoice.title} · ${invoice.counterparty || "No customer"} · ${formatMoney(Number(invoice.amount || 0), invoice.currency)}`,
+    ]),
+    ...(selectedInvoice && !relatedInvoices.some((invoice) => invoice.reference === selectedInvoice)
+      ? [[selectedInvoice, `${selectedInvoice} · unavailable`]]
+      : []),
+  ]);
+  const quotationOptions = [
+    ...sourceQuotations.map((quotation) => quotation.reference),
+    ...(["projects", "invoices"].includes(module.key) &&
+    values.quotation &&
+    !sourceQuotations.some((quotation) => quotation.reference === values.quotation)
+      ? [String(values.quotation)]
+      : []),
+  ];
+  const quotationOptionLabels = Object.fromEntries([
+    ...sourceQuotations.map((quotation) => [
+      quotation.reference,
+      `${quotation.reference} · ${quotation.title}`,
+    ]),
+    ...(["projects", "invoices"].includes(module.key) &&
+    values.quotation &&
+    !sourceQuotations.some((quotation) => quotation.reference === values.quotation)
+      ? [[String(values.quotation), `${values.quotation} · unavailable`]]
+      : []),
+  ]);
+  const customerOrderOptions = [
+    ...customerOrders.map((order) => order.reference),
+    ...(values.customerOrder &&
+    !customerOrders.some((order) => order.reference === values.customerOrder)
+      ? [String(values.customerOrder)]
+      : []),
+  ];
+  const customerOrderOptionLabels = Object.fromEntries([
+    ...customerOrders.map((order) => [order.reference, `${order.reference} · ${order.title}`]),
+    ...(values.customerOrder &&
+    !customerOrders.some((order) => order.reference === values.customerOrder)
+      ? [[String(values.customerOrder), `${values.customerOrder} · unavailable`]]
+      : []),
+  ]);
+  const responsibleUsers = [
+    ...users.map((user) => user.title),
+    ...(["projects", "quotations", "invoices", "payment-vouchers", "deliveries"].includes(
+      module.key,
+    ) &&
+    values.owner &&
+    !users.some((user) => user.title === values.owner)
+      ? [String(values.owner)]
+      : []),
+  ];
+  const responsibleUserOptionLabels = Object.fromEntries([
+    ...users.map((user) => [user.title, user.title]),
+    ...(["projects", "quotations", "invoices", "payment-vouchers", "deliveries"].includes(
+      module.key,
+    ) &&
+    values.owner &&
+    !users.some((user) => user.title === values.owner)
+      ? [[String(values.owner), `${values.owner} · inactive / unlisted`]]
       : []),
   ]);
   useEffect(() => {
@@ -1140,6 +1399,9 @@ function RecordFormDialog({
     let initial: Partial<DemoRecord> = record
       ? {
           ...record,
+          ...(module.key === "projects" && [record.title, record.reference].includes(record.project)
+            ? { project: "" }
+            : {}),
           ...(module.key === "quotations" && !record.validityDate && record.dueDate
             ? { validityDate: record.dueDate }
             : {}),
@@ -1148,9 +1410,26 @@ function RecordFormDialog({
           reference: nextReference(module, records),
           date: todayEAT(),
           currency: "UGX",
-          status: module.key === "users" ? "Invitation pending" : (module.statuses[0] ?? "Draft"),
+          status:
+            module.key === "receipts"
+              ? ""
+              : module.key === "users"
+                ? "Invitation pending"
+                : (module.statuses[0] ?? "Draft"),
           owner: "Miriam Atim",
         };
+    if (SETTINGS_RATE_MODULES.has(module.key)) {
+      initial = {
+        ...initial,
+        exchangeRate: getExchangeRateToUGX(String(initial.currency || "UGX"), settings) ?? "",
+      };
+    }
+    if (module.key === "projects") {
+      initial = {
+        ...initial,
+        scopeProgress: JSON.stringify(record ? readProjectUpdates(record) : []),
+      };
+    }
     if (record && module.fields.some((field) => field.key === "lineItems")) {
       const existingLineItems = String(record.lineItems ?? "").trim();
       const parsedRows = readEditableLineItems(existingLineItems);
@@ -1177,12 +1456,41 @@ function RecordFormDialog({
         };
       }
     }
+    if (module.key === "invoices" && initial.lineItems) {
+      initial = {
+        ...initial,
+        outstandingBalance:
+          lineItemsTotal(readEditableLineItems(String(initial.lineItems))) -
+          Number(initial.amount || 0),
+      };
+    }
+    if (module.key === "receipts" && initial.lineItems) {
+      initial = {
+        ...initial,
+        amount: lineItemsTotal(readEditableLineItems(String(initial.lineItems))),
+        outstandingBalance: receiptOutstandingBalance(
+          String(initial.invoiceAllocation ?? ""),
+          lineItemsTotal(readEditableLineItems(String(initial.lineItems))),
+          invoices,
+        ),
+      };
+    }
     setValues(initial);
     setFormError("");
-  }, [open, record, module, records]);
+  }, [open, record, module, records, settings, invoices]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const documentCurrency = String(values.currency || "UGX");
+    const settingsRate = SETTINGS_RATE_MODULES.has(module.key)
+      ? getExchangeRateToUGX(documentCurrency, settings)
+      : undefined;
+    if (SETTINGS_RATE_MODULES.has(module.key) && settingsRate === undefined) {
+      setFormError(
+        `Configure the ${documentCurrency} exchange rate in System Settings before saving this record.`,
+      );
+      return;
+    }
     if (module.fields.some((field) => field.key === "lineItems")) {
       const items = readEditableLineItems(String(values.lineItems ?? ""));
       const enteredItems = items.filter(
@@ -1211,7 +1519,14 @@ function RecordFormDialog({
       }
     }
     const missing = module.fields.filter(
-      (field) => field.required && !String(values[field.key] ?? "").trim(),
+      (field) =>
+        field.required &&
+        !(
+          module.key === "receipts" &&
+          creating &&
+          ["amount", "status", "dueDate"].includes(field.key)
+        ) &&
+        !String(values[field.key] ?? "").trim(),
     );
     if (missing.length) {
       setFormError(
@@ -1220,14 +1535,23 @@ function RecordFormDialog({
       return;
     }
     if (module.key === "projects" && record) {
-      const changedDeadline = String(values.dueDate ?? "") !== record.dueDate;
       const changedStatus = String(values.status ?? "") !== record.status;
-      if (changedStatus && String(values.description ?? "").trim() === record.description.trim()) {
-        setFormError("Add a progress description when changing project status.");
-        return;
-      }
-      if ((changedDeadline || changedStatus) && !String(values.reason ?? "").trim()) {
-        setFormError("A reason is required when changing a project deadline or status.");
+      const previousUpdates = readProjectUpdates(record);
+      const nextUpdates = readProjectUpdates({
+        ...record,
+        scopeProgress: String(values.scopeProgress ?? "[]"),
+      });
+      if (
+        changedStatus &&
+        !nextUpdates.some(
+          (update, index) =>
+            index >= previousUpdates.length &&
+            update.type === "Progress" &&
+            update.status === String(values.status) &&
+            update.text.trim(),
+        )
+      ) {
+        setFormError("Add a progress layer for the new project status before saving.");
         return;
       }
     }
@@ -1237,10 +1561,6 @@ function RecordFormDialog({
       record?.status !== "Completed"
     ) {
       const linkedNames = [record?.title, String(values.title ?? "")].filter(Boolean);
-      const openTasks = getDemoRecords("tasks").filter(
-        (task) =>
-          linkedNames.includes(task.project) && !["Complete", "Completed"].includes(task.status),
-      );
       const openDeliveries = getDemoRecords("deliveries").filter(
         (delivery) => linkedNames.includes(delivery.project) && delivery.status !== "Delivered",
       );
@@ -1249,20 +1569,14 @@ function RecordFormDialog({
           linkedNames.some((name) => document.counterparty.includes(name)) &&
           /handover/i.test(`${document.title} ${document.category}`),
       );
-      if (
-        (openTasks.length || openDeliveries.length || !hasHandoverEvidence) &&
-        !String(values.reason ?? "").trim()
-      ) {
+      if (openDeliveries.length || !hasHandoverEvidence) {
         const checks = [
-          openTasks.length ? `${openTasks.length} open task(s)` : "",
           openDeliveries.length ? `${openDeliveries.length} outstanding delivery(ies)` : "",
           !hasHandoverEvidence ? "no handover evidence" : "",
         ]
           .filter(Boolean)
           .join(", ");
-        setFormError(
-          `Completion checks found ${checks}. Resolve them or enter an authorized override reason.`,
-        );
+        setFormError(`Resolve project completion checks before marking complete: ${checks}.`);
         return;
       }
     }
@@ -1279,9 +1593,9 @@ function RecordFormDialog({
             linkedNames.includes(linked.project) &&
             !["Paid", "Delivered", "Closed", "Void"].includes(linked.status),
         );
-      if (dependencies.length && !String(values.reason ?? "").trim()) {
+      if (dependencies.length) {
         setFormError(
-          `${dependencies.length} linked financial or delivery record(s) need a recorded exception reason before cancellation.`,
+          `${dependencies.length} linked financial or delivery record(s) must be resolved before cancellation.`,
         );
         return;
       }
@@ -1317,7 +1631,33 @@ function RecordFormDialog({
         return;
       }
     }
-    onSave(values);
+    const hasLineItems = module.fields.some((field) => field.key === "lineItems");
+    const total =
+      hasLineItems && module.key !== "invoices"
+        ? lineItemsTotal(readEditableLineItems(String(values.lineItems ?? "")))
+        : Number(values.amount || 0);
+    onSave({
+      ...values,
+      ...(module.key === "receipts" ? { status: "" } : {}),
+      ...(hasLineItems ? { amount: total } : {}),
+      ...(SETTINGS_RATE_MODULES.has(module.key) ? { exchangeRate: settingsRate } : {}),
+      ...(module.key === "invoices"
+        ? {
+            outstandingBalance:
+              lineItemsTotal(readEditableLineItems(String(values.lineItems ?? ""))) -
+              Number(values.amount || 0),
+          }
+        : {}),
+      ...(module.key === "receipts"
+        ? {
+            outstandingBalance: receiptOutstandingBalance(
+              String(values.invoiceAllocation ?? ""),
+              total,
+              invoices,
+            ),
+          }
+        : {}),
+    });
   }
 
   return (
@@ -1338,63 +1678,226 @@ function RecordFormDialog({
             </p>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
-            {module.fields.map((field) =>
-              field.key === "lineItems" ? (
-                <LineItemsField
-                  key={field.key}
-                  value={String(values.lineItems ?? "")}
-                  currency={String(values.currency ?? "UGX")}
-                  onChange={(lineItems, total) =>
-                    setValues((previous) => ({ ...previous, lineItems, amount: total }))
-                  }
-                />
-              ) : (
-                <FieldControl
-                  key={field.key}
-                  field={
-                    field.key === "project" && module.key !== "projects"
-                      ? {
-                          ...field,
-                          type: "select",
-                          label:
-                            module.key === "quotations"
-                              ? "Related project (optional)"
-                              : "Related project",
+            {module.fields
+              .filter(
+                (field) =>
+                  (creating || field.key !== "status") &&
+                  !(
+                    module.key === "receipts" &&
+                    creating &&
+                    ["amount", "status", "dueDate"].includes(field.key)
+                  ),
+              )
+              .map((field) =>
+                field.type === "projectUpdates" ? (
+                  <ProjectUpdatesField
+                    key={field.key}
+                    value={String(values[field.key] ?? "[]")}
+                    status={String(values.status ?? module.statuses[0] ?? "")}
+                    statuses={module.statuses}
+                    onChange={(scopeProgress) =>
+                      setValues((previous) => ({ ...previous, scopeProgress }))
+                    }
+                  />
+                ) : field.key === "lineItems" ? (
+                  <LineItemsField
+                    key={field.key}
+                    value={String(values.lineItems ?? "")}
+                    currency={String(values.currency ?? "UGX")}
+                    onChange={(lineItems, total) =>
+                      setValues((previous) => ({
+                        ...previous,
+                        lineItems,
+                        ...(module.key === "invoices" ? {} : { amount: total }),
+                        ...(module.key === "receipts"
+                          ? {
+                              outstandingBalance: receiptOutstandingBalance(
+                                String(previous.invoiceAllocation ?? ""),
+                                total,
+                                invoices,
+                              ),
+                            }
+                          : {}),
+                        ...(module.key === "invoices"
+                          ? {
+                              outstandingBalance: total - Number(previous.amount || 0),
+                            }
+                          : {}),
+                      }))
+                    }
+                  />
+                ) : (
+                  <FieldControl
+                    key={field.key}
+                    field={
+                      field.key === "project"
+                        ? {
+                            ...field,
+                            type: "select",
+                            label: "Related project (optional)",
+                          }
+                        : field
+                    }
+                    value={values[field.key]}
+                    options={
+                      field.key === "status"
+                        ? module.statuses
+                        : field.key === "project"
+                          ? projectOptions
+                          : ["projects", "invoices"].includes(module.key) &&
+                              field.key === "quotation"
+                            ? quotationOptions
+                            : module.key === "invoices" && field.key === "customerOrder"
+                              ? customerOrderOptions
+                              : module.key === "receipts" && field.key === "invoiceAllocation"
+                                ? invoiceOptions
+                                : [
+                                      "projects",
+                                      "quotations",
+                                      "invoices",
+                                      "payment-vouchers",
+                                      "deliveries",
+                                    ].includes(module.key) && field.key === "owner"
+                                  ? responsibleUsers
+                                  : field.options
+                    }
+                    optionLabels={
+                      field.key === "project"
+                        ? projectOptionLabels
+                        : ["projects", "invoices"].includes(module.key) && field.key === "quotation"
+                          ? quotationOptionLabels
+                          : module.key === "invoices" && field.key === "customerOrder"
+                            ? customerOrderOptionLabels
+                            : module.key === "receipts" && field.key === "invoiceAllocation"
+                              ? invoiceOptionLabels
+                              : [
+                                    "projects",
+                                    "quotations",
+                                    "invoices",
+                                    "payment-vouchers",
+                                    "deliveries",
+                                  ].includes(module.key) && field.key === "owner"
+                                ? responsibleUserOptionLabels
+                                : undefined
+                    }
+                    disabled={field.key === "reference" && creating}
+                    onChange={(value) =>
+                      setValues((previous) => {
+                        if (field.key === "currency" && SETTINGS_RATE_MODULES.has(module.key)) {
+                          return {
+                            ...previous,
+                            currency: value,
+                            exchangeRate: getExchangeRateToUGX(String(value), settings) ?? "",
+                          };
                         }
-                      : field
-                  }
-                  value={values[field.key]}
-                  options={
-                    field.key === "status"
-                      ? module.statuses
-                      : field.key === "project" && module.key !== "projects"
-                        ? projectOptions
-                        : field.options
-                  }
-                  optionLabels={
-                    field.key === "project" && module.key !== "projects"
-                      ? projectOptionLabels
-                      : undefined
-                  }
-                  disabled={field.key === "reference" && creating}
-                  onChange={(value) =>
-                    setValues((previous) => {
-                      if (field.key === "project" && module.key !== "projects") {
-                        const selected = projects.find((project) => project.title === value);
-                        return {
-                          ...previous,
-                          project: value,
-                          ...(selected && customerProjectModules.has(module.key)
-                            ? { counterparty: selected.counterparty }
-                            : {}),
-                        };
-                      }
-                      return { ...previous, [field.key]: value };
-                    })
-                  }
-                />
-              ),
-            )}
+                        if (field.key === "project") {
+                          const selected = projects.find((project) => project.title === value);
+                          return {
+                            ...previous,
+                            project: value,
+                            ...(module.key === "receipts"
+                              ? { invoiceAllocation: "", outstandingBalance: "" }
+                              : {}),
+                            ...(selected && customerProjectModules.has(module.key)
+                              ? { counterparty: selected.counterparty }
+                              : {}),
+                          };
+                        }
+                        if (module.key === "receipts" && field.key === "counterparty") {
+                          return {
+                            ...previous,
+                            counterparty: value,
+                            invoiceAllocation: "",
+                            outstandingBalance: "",
+                          };
+                        }
+                        if (module.key === "receipts" && field.key === "invoiceAllocation") {
+                          const invoice = invoices.find((item) => item.reference === value);
+                          return {
+                            ...previous,
+                            invoiceAllocation: value,
+                            ...(invoice
+                              ? {
+                                  project: invoice.project,
+                                  counterparty: invoice.counterparty,
+                                  currency: invoice.currency,
+                                  amount: lineItemsTotal(
+                                    readEditableLineItems(String(previous.lineItems ?? "")),
+                                  ),
+                                  outstandingBalance: receiptOutstandingBalance(
+                                    value,
+                                    lineItemsTotal(
+                                      readEditableLineItems(String(previous.lineItems ?? "")),
+                                    ),
+                                    invoices,
+                                  ),
+                                }
+                              : { outstandingBalance: "" }),
+                          };
+                        }
+                        if (module.key === "invoices" && field.key === "quotation") {
+                          const quotation = sourceQuotations.find(
+                            (candidate) => candidate.reference === value,
+                          );
+                          if (!quotation) return { ...previous, quotation: value };
+                          const lineItems =
+                            String(quotation.lineItems ?? "").trim() ||
+                            JSON.stringify([
+                              {
+                                description: quotation.title,
+                                quantity: "1",
+                                unitPrice: String(quotation.amount || 0),
+                                taxRate: "0",
+                              },
+                            ]);
+                          const amount = lineItemsTotal(readEditableLineItems(lineItems));
+                          return {
+                            ...previous,
+                            quotation: value,
+                            title: String(previous.title ?? "").trim() || quotation.title,
+                            project: quotation.project,
+                            counterparty: quotation.counterparty,
+                            currency: quotation.currency,
+                            exchangeRate: getExchangeRateToUGX(quotation.currency, settings) ?? "",
+                            lineItems,
+                            amount,
+                            outstandingBalance:
+                              lineItemsTotal(readEditableLineItems(lineItems)) -
+                              Number(amount || 0),
+                          };
+                        }
+                        if (module.key === "projects" && field.key === "quotation") {
+                          const quotation = sourceQuotations.find(
+                            (candidate) => candidate.reference === value,
+                          );
+                          if (!quotation) return { ...previous, quotation: value };
+                          const lineItems = String(quotation.lineItems ?? "").trim();
+                          const quotedTotal = lineItems
+                            ? lineItemsTotal(readEditableLineItems(lineItems))
+                            : Number(quotation.amount || 0);
+                          return {
+                            ...previous,
+                            quotation: value,
+                            amount: quotedTotal,
+                            currency: quotation.currency || previous.currency || "UGX",
+                          };
+                        }
+                        if (module.key === "invoices" && field.key === "amount") {
+                          return {
+                            ...previous,
+                            amount: value,
+                            outstandingBalance:
+                              lineItemsTotal(
+                                readEditableLineItems(String(previous.lineItems ?? "")),
+                              ) - Number(value || 0),
+                          };
+                        }
+                        return { ...previous, [field.key]: value };
+                      })
+                    }
+                  />
+                ),
+              )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -1405,6 +1908,145 @@ function RecordFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function readProjectUpdates(project: Partial<DemoRecord>): ProjectUpdate[] {
+  const value = project.scopeProgress;
+  if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        return parsed.flatMap((entry): ProjectUpdate[] => {
+          if (!entry || typeof entry !== "object") return [];
+          const update = entry as Record<string, unknown>;
+          if (
+            (update.type !== "Scope" && update.type !== "Progress") ||
+            typeof update.text !== "string"
+          ) {
+            return [];
+          }
+          return [
+            {
+              id: String(update.id ?? `${update.createdAt}-${update.type}`),
+              type: update.type,
+              status: String(update.status ?? project.status ?? ""),
+              text: update.text,
+              createdAt: String(update.createdAt ?? project.date ?? todayEAT()),
+            },
+          ];
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  const legacyDescription = typeof project.description === "string" ? project.description : "";
+  if (!legacyDescription.trim()) return [];
+  return [
+    {
+      id: `legacy-${String(project.reference ?? project.title ?? "scope")}`,
+      type: "Scope",
+      status: String(project.status ?? ""),
+      text: legacyDescription,
+      createdAt: String(project.date ?? todayEAT()),
+    },
+  ];
+}
+
+function ProjectUpdatesField({
+  value,
+  status,
+  statuses,
+  onChange,
+}: {
+  value: string;
+  status: string;
+  statuses: string[];
+  onChange: (value: string) => void;
+}) {
+  const updates = readProjectUpdates({ scopeProgress: value, status });
+  const [type, setType] = useState<ProjectUpdate["type"]>("Scope");
+  const [text, setText] = useState("");
+
+  const addUpdate = () => {
+    if (!text.trim()) return;
+    const update: ProjectUpdate = {
+      id: globalThis.crypto?.randomUUID?.() ?? `project-update-${Date.now()}`,
+      type,
+      status,
+      text: text.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    onChange(JSON.stringify([...updates, update]));
+    setText("");
+  };
+
+  return (
+    <section className="space-y-3 sm:col-span-2" aria-label="Scope and progress history">
+      <div>
+        <h3 className="text-sm font-semibold">Scope and progress history</h3>
+        <p className="text-xs text-muted-foreground">
+          Add updates as new layers. Earlier scope and progress entries are preserved.
+        </p>
+      </div>
+      {updates.length > 0 && (
+        <ol className="max-h-48 space-y-2 overflow-y-auto">
+          {updates.map((update) => (
+            <li key={update.id} className="rounded-md border bg-muted/20 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold">{update.type}</span>
+                <span className="text-xs text-muted-foreground">
+                  {update.type === "Progress" ? `${update.status} · ` : ""}
+                  {formatDate(update.createdAt)}
+                </span>
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-sm">{update.text}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="grid gap-3 sm:grid-cols-[minmax(10rem,0.35fr)_minmax(0,1fr)]">
+        <label className="space-y-1.5 text-sm font-medium">
+          Layer type
+          <select
+            value={type}
+            onChange={(event) => setType(event.target.value as ProjectUpdate["type"])}
+            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+          >
+            <option value="Scope">Scope change</option>
+            <option value="Progress">Progress update</option>
+          </select>
+        </label>
+        {type === "Progress" && (
+          <div className="space-y-1.5 text-sm font-medium">
+            <span>Progress status</span>
+            <p className="flex h-10 items-center rounded-md border border-dashed bg-muted/30 px-3 text-sm font-normal text-muted-foreground">
+              {status || statuses[0] || "—"}
+            </p>
+          </div>
+        )}
+      </div>
+      <Textarea
+        aria-label={type === "Scope" ? "Scope change details" : "Progress update details"}
+        placeholder={
+          type === "Scope" ? "Describe the scope change…" : "Describe progress at this status…"
+        }
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={addUpdate}
+          disabled={!text.trim()}
+        >
+          <Plus /> Add {type === "Scope" ? "scope layer" : "progress layer"}
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -1464,6 +2106,16 @@ function lineItemsTotal(rows: EditableLineItem[]) {
     }
     return sum + quantity * unitPrice * (1 + taxRate / 100);
   }, 0);
+}
+
+function receiptOutstandingBalance(
+  invoiceReference: string,
+  receiptTotal: number,
+  invoices: DemoRecord[],
+): number | "" {
+  const invoice = invoices.find((item) => item.reference === invoiceReference);
+  if (!invoice) return "";
+  return calculateReceiptOutstandingBalance(invoice, receiptTotal);
 }
 
 function LineItemsField({
@@ -1667,6 +2319,16 @@ function FieldControl({
             </option>
           ))}
         </select>
+      ) : field.type === "readonly" ? (
+        <output
+          id={id}
+          className="flex min-h-10 w-full items-center rounded-md border border-dashed bg-muted/30 px-3 py-2 text-sm font-normal text-muted-foreground"
+        >
+          {String(value ?? "").trim() ||
+            (field.key === "outstandingBalance"
+              ? "Select a related invoice to calculate"
+              : "Not configured — set in System Settings")}
+        </output>
       ) : field.type === "checkbox" ? (
         <input
           id={id}
@@ -1751,7 +2413,6 @@ function nextReference(module: DemoModule, records: DemoRecord[]) {
 
 function projectLinkedGroups(project: DemoRecord) {
   const definitions = [
-    { key: "tasks", label: "Tasks & milestones" },
     { key: "issues", label: "Project issues" },
     { key: "quotations", label: "Quotations" },
     { key: "customer-orders", label: "Customer purchase orders" },
@@ -1783,4 +2444,46 @@ function Summary({ label, value }: { label: string; value: string }) {
       <p className="mt-1 text-lg font-semibold">{value}</p>
     </div>
   );
+}
+
+function DetailList({ items }: { items: { key?: string; label: string; value: ReactNode }[] }) {
+  return (
+    <dl className="divide-y rounded-md border bg-card px-4">
+      {items.map((item) => (
+        <div
+          key={item.key ?? item.label}
+          className="grid min-w-0 gap-1 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4"
+        >
+          <dt className="text-xs text-muted-foreground">{item.label}</dt>
+          <dd className="min-w-0 break-words whitespace-pre-wrap text-sm font-medium">
+            {item.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function formatRecordField(
+  record: DemoRecord,
+  field: DemoField,
+  transactionDocument: TransactionDocumentModel | null,
+  showLineItemTotal: boolean,
+): ReactNode {
+  if (field.key === "lineItems" && transactionDocument) {
+    return (
+      <LineItemsDisplay
+        lines={transactionDocument.lines}
+        currency={String(record.currency || "UGX")}
+        showTotal={showLineItemTotal}
+      />
+    );
+  }
+  if (field.key === "amount") {
+    return formatMoney(Number(record[field.key] || 0), String(record.currency || "UGX"));
+  }
+  if (field.key === "date" || field.key === "dueDate" || field.type === "date") {
+    return formatDate(String(record[field.key] || ""));
+  }
+  return String(record[field.key] ?? "—") || "—";
 }

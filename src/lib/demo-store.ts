@@ -3,7 +3,16 @@ import { useSyncExternalStore } from "react";
 export type DemoField = {
   key: string;
   label: string;
-  type?: "text" | "textarea" | "date" | "number" | "select" | "email" | "checkbox";
+  type?:
+    | "text"
+    | "textarea"
+    | "date"
+    | "number"
+    | "select"
+    | "email"
+    | "checkbox"
+    | "readonly"
+    | "projectUpdates";
   required?: boolean;
   options?: string[];
 };
@@ -37,6 +46,15 @@ export type ProjectComment = {
   body: string;
   stage: string;
   actor: string;
+  createdAt: string;
+  taggedUser?: string;
+};
+
+export type ProjectUpdate = {
+  id: string;
+  type: "Scope" | "Progress";
+  status: string;
+  text: string;
   createdAt: string;
 };
 
@@ -94,45 +112,33 @@ const projectSeeds = [
     reference: "PRJ-2026-014",
     title: "Kampala HQ network upgrade",
     counterparty: "Acacia Health Group",
-    project: "Kampala HQ network upgrade",
     date: "2026-07-12",
     dueDate: "2026-11-05",
     amount: 186_500_000,
-    actualCosts: 123_000_000,
-    purchaseCommitments: 28_000_000,
     status: "In progress",
     owner: "Daniel Kato",
-    category: "Infrastructure",
     description: "Network, Wi-Fi and structured cabling rollout across three floors.",
   },
   {
     reference: "PRJ-2026-012",
     title: "Jinja solar monitoring deployment",
     counterparty: "Lakeview Foods Ltd",
-    project: "Jinja solar monitoring deployment",
     date: "2026-06-03",
     dueDate: "2026-10-20",
     amount: 74_800_000,
-    actualCosts: 60_000_000,
-    purchaseCommitments: 6_000_000,
     status: "At risk",
     owner: "Grace Namusoke",
-    category: "Energy",
     description: "Install and commission remote monitoring for the solar plant.",
   },
   {
     reference: "PRJ-2026-009",
     title: "Entebbe data centre refresh",
     counterparty: "Eastland Microfinance",
-    project: "Entebbe data centre refresh",
     date: "2026-04-18",
     dueDate: "2026-12-15",
     amount: 312_000_000,
-    actualCosts: 40_000_000,
-    purchaseCommitments: 50_000_000,
     status: "Planning",
     owner: "Peter Okello",
-    category: "Data centre",
     description: "Refresh compute, storage and backup infrastructure.",
   },
 ];
@@ -232,51 +238,48 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "amount", label: "Budget" },
       ],
       statuses: ["Planning", "In progress", "At risk", "On hold", "Completed", "Cancelled"],
-      seeds: projectSeeds,
       fields: [
-        ...coreFields.map((field) => {
-          const labels: Record<string, string> = {
-            reference: "Project reference",
-            title: "Project name",
-            counterparty: "Customer (optional)",
-            date: "Start date",
-            dueDate: "Deadline / expected completion",
-            amount: "Estimated budget",
-            status: "Project status",
-            owner: "Responsible lead",
-            description: "Scope / progress summary",
-          };
-          return {
-            ...field,
-            label: labels[field.key] ?? field.label,
-            ...(field.key === "dueDate" ? { required: true } : {}),
-          };
-        }),
-        { key: "team", label: "Team members" },
-        { key: "actualCosts", label: "Actual costs", type: "number" },
-        { key: "purchaseCommitments", label: "Purchase commitments", type: "number" },
+        ...coreFields
+          .map((field) => {
+            const labels: Record<string, string> = {
+              reference: "Project reference",
+              title: "Project name",
+              counterparty: "Customer (optional)",
+              project: "Related project (optional)",
+              date: "Start date",
+              dueDate: "Deadline / expected completion",
+              amount: "Estimated budget",
+              status: "Project status",
+              owner: "Responsible lead",
+            };
+            return {
+              ...field,
+              label: labels[field.key] ?? field.label,
+              ...(field.key === "project" ? { type: "select" as const } : {}),
+              ...(field.key === "owner" ? { type: "select" as const, required: true } : {}),
+              ...(field.key === "dueDate" ? { required: true } : {}),
+            };
+          })
+          .filter((field) => !["category", "description"].includes(field.key)),
+        { key: "quotation", label: "Related quotation (optional)", type: "select" },
         {
-          key: "reason",
-          label: "Reason for deadline/status change",
-          type: "textarea",
+          key: "scopeProgress",
+          label: "Scope / progress history",
+          type: "projectUpdates",
         },
       ],
-    },
-  ),
-  moduleConfig(
-    "tasks",
-    "Tasks & Milestones",
-    "Optional project tasks and milestones with owners, dates and completion status.",
-    "TSK",
-    {
-      fields: [
-        ...coreFields.map((field) =>
-          field.key === "project" || field.key === "owner"
-            ? { ...field, label: field.key === "project" ? "Project" : "Assignee", required: true }
-            : field,
-        ),
-      ],
-      statuses: ["Not started", "In progress", "Blocked", "Complete"],
+      seeds: projectSeeds.map((seed) => ({
+        ...seed,
+        scopeProgress: JSON.stringify([
+          {
+            id: `seed-${seed.reference}-scope`,
+            type: "Scope",
+            status: seed.status,
+            text: seed.description,
+            createdAt: seed.date,
+          },
+        ]),
+      })),
     },
   ),
   moduleConfig(
@@ -447,14 +450,25 @@ export const DEMO_MODULES: DemoModule[] = [
       statuses: ["Draft", "Sent", "Accepted", "Declined", "Expired", "Awaiting review"],
       fields: [
         ...coreFields
-          .filter((field) => field.key !== "dueDate")
+          .filter((field) => !["dueDate", "amount", "category"].includes(field.key))
           .map((field) =>
-            field.key === "project" ? { ...field, label: "Related project (optional)" } : field,
+            field.key === "project"
+              ? {
+                  ...field,
+                  type: "select",
+                  label: "Related project (optional)",
+                }
+              : field.key === "owner"
+                ? { ...field, type: "select" as const }
+                : field,
           ),
         { key: "validityDate", label: "Valid until", type: "date", required: true },
-        { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
+        {
+          key: "exchangeRate",
+          label: "Exchange rate to UGX (managed in settings)",
+          type: "readonly",
+        },
         transactionLineItemsField,
-        { key: "reason", label: "Revision reason", type: "textarea" },
       ],
       seeds: withPrefix("QUO").map(({ dueDate, ...record }) => ({
         ...record,
@@ -485,23 +499,27 @@ export const DEMO_MODULES: DemoModule[] = [
     "INV",
     {
       fields: [
-        ...coreFields.map((field) =>
-          field.key === "amount" || field.key === "dueDate"
-            ? { ...field, required: true }
-            : field.key === "project"
-              ? { ...field, label: "Project", type: "select" as const }
-              : field,
-        ),
+        ...coreFields
+          .filter((field) => field.key !== "category")
+          .map((field) =>
+            field.key === "amount" || field.key === "dueDate"
+              ? { ...field, required: true }
+              : field.key === "project"
+                ? { ...field, label: "Project", type: "select" as const }
+                : field.key === "owner"
+                  ? { ...field, type: "select" as const }
+                  : field,
+          ),
         transactionLineItemsField,
-        { key: "quotation", label: "Source quotation" },
-        { key: "customerOrder", label: "Customer purchase order" },
+        { key: "quotation", label: "Source quotation", type: "select" },
+        { key: "customerOrder", label: "Customer purchase order", type: "select" },
         { key: "paymentTerms", label: "Payment terms" },
         { key: "discount", label: "Document discount", type: "number" },
         { key: "taxRate", label: "Tax rate (%)", type: "number" },
-        { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
+        { key: "exchangeRate", label: "Exchange rate to UGX", type: "readonly" },
         { key: "taxInclusive", label: "Prices include tax", type: "checkbox" },
         { key: "paymentsAllocated", label: "Payments allocated", type: "number" },
-        { key: "outstandingBalance", label: "Outstanding balance", type: "number" },
+        { key: "outstandingBalance", label: "Outstanding balance", type: "readonly" },
       ],
       statuses: [
         "Draft",
@@ -558,19 +576,21 @@ export const DEMO_MODULES: DemoModule[] = [
     "Record receipts and advances, then allocate them to customer invoices.",
     "RCT",
     {
-      statuses: ["Unallocated", "Partially allocated", "Allocated", "Reversed"],
+      statuses: [],
+      columns: defaultColumns.filter((column) => column.key !== "status"),
       fields: [
-        ...coreFields.map((field) =>
-          field.key === "amount" ? { ...field, required: true } : field,
+        ...coreFields.filter(
+          (field) => !["category", "severity", "dueDate", "amount", "status"].includes(field.key),
         ),
         transactionLineItemsField,
-        { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
-        { key: "paymentMethod", label: "Payment method" },
-        { key: "invoiceAllocation", label: "Invoice allocation" },
-        { key: "allocatedAmount", label: "Allocated amount", type: "number" },
-        { key: "withholdingTax", label: "Withholding tax", type: "number" },
-        { key: "actualCashReceived", label: "Actual cash received", type: "number" },
-        { key: "unallocatedAmount", label: "Unallocated balance", type: "number" },
+        {
+          key: "paymentMethod",
+          label: "Payment method",
+          type: "select",
+          options: ["Bank transfer", "Mobile money", "Cash", "Cheque", "Other"],
+        },
+        { key: "invoiceAllocation", label: "Related invoice", type: "select" },
+        { key: "outstandingBalance", label: "Outstanding balance", type: "readonly" },
       ],
       seeds: [
         {
@@ -580,7 +600,6 @@ export const DEMO_MODULES: DemoModule[] = [
           project: "Kampala HQ network upgrade",
           date: "2026-10-12",
           amount: 25_000_000,
-          status: "Allocated",
           owner: "Rita Namutebi",
           description: "Bank transfer · allocated to INV-2026-071.",
         },
@@ -591,7 +610,6 @@ export const DEMO_MODULES: DemoModule[] = [
           project: "Jinja solar monitoring deployment",
           date: "2026-10-10",
           amount: 5_000_000,
-          status: "Unallocated",
           owner: "Rita Namutebi",
           description: "Customer advance awaiting invoice allocation.",
         },
@@ -669,8 +687,9 @@ export const DEMO_MODULES: DemoModule[] = [
     {
       statuses: ["Draft", "Sent", "Partially received", "Received", "Closed", "Cancelled"],
       fields: [
-        ...coreFields,
-        { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
+        ...coreFields.filter(
+          (field) => !["category", "amount", "owner", "severity"].includes(field.key),
+        ),
         transactionLineItemsField,
         { key: "orderedQuantity", label: "Quantity ordered", type: "number" },
         { key: "receivedQuantity", label: "Quantity received", type: "number" },
@@ -687,14 +706,24 @@ export const DEMO_MODULES: DemoModule[] = [
     {
       statuses: ["Draft", "Awaiting review", "Approved", "Paid", "Rejected", "Void"],
       fields: [
-        ...coreFields.map((field) =>
-          field.key === "amount" ? { ...field, required: true } : field,
-        ),
+        ...coreFields
+          .filter((field) => !["category", "severity"].includes(field.key))
+          .map((field) =>
+            field.key === "amount"
+              ? { ...field, required: true }
+              : field.key === "owner"
+                ? { ...field, type: "select" as const }
+                : field,
+          ),
         transactionLineItemsField,
-        { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
         { key: "recipient", label: "Payee / recipient", required: true },
         { key: "purpose", label: "Payment purpose", required: true },
-        { key: "paymentMethod", label: "Payment method" },
+        {
+          key: "paymentMethod",
+          label: "Payment method",
+          type: "select",
+          options: ["Bank transfer", "Mobile money", "Cash", "Cheque", "Other"],
+        },
         { key: "paymentReference", label: "Bank / mobile money reference" },
       ],
       seeds: [
@@ -753,7 +782,9 @@ export const DEMO_MODULES: DemoModule[] = [
     {
       statuses: ["Planned", "In transit", "Partially delivered", "Delivered", "Cancelled"],
       fields: [
-        ...coreFields,
+        ...coreFields
+          .filter((field) => !["category", "amount", "severity"].includes(field.key))
+          .map((field) => (field.key === "owner" ? { ...field, type: "select" as const } : field)),
         transactionLineItemsField,
         {
           key: "direction",
@@ -919,8 +950,8 @@ export const DEMO_MODULES: DemoModule[] = [
   ),
   moduleConfig(
     "users",
-    "Users & Access",
-    "Maintain demo user records, business roles, team assignments and access status.",
+    "User Management",
+    "Manage user profiles, business roles, team assignments and access status.",
     "USR",
     {
       statuses: ["Active", "Invitation pending", "Deactivated"],
@@ -986,9 +1017,31 @@ export const DEMO_MODULES: DemoModule[] = [
           category: "Technical",
           department: "Projects",
           responsibilities: "Project delivery and issue resolution",
-          permissions: "Projects, tasks, issues and delivery",
+          permissions: "Projects, issues and delivery",
           status: "Active",
           date: "2026-10-22",
+        },
+        {
+          reference: "USR-004",
+          title: "Grace Namusoke",
+          counterparty: "grace@pureflex.ug",
+          category: "Technical",
+          department: "Projects",
+          responsibilities: "Solar and energy project delivery",
+          permissions: "Project delivery and issue updates",
+          status: "Active",
+          date: "2026-10-21",
+        },
+        {
+          reference: "USR-005",
+          title: "Peter Okello",
+          counterparty: "peter@pureflex.ug",
+          category: "Technical",
+          department: "Projects",
+          responsibilities: "Data centre project delivery",
+          permissions: "Project delivery and issue updates",
+          status: "Active",
+          date: "2026-10-20",
         },
       ],
     },
@@ -1042,6 +1095,34 @@ export const DEMO_MODULES: DemoModule[] = [
           title: "Base currency",
           description: "UGX · Uganda Shilling",
           owner: "Base currency used for local demo summaries",
+          status: "Active",
+        },
+        {
+          category: "Finance",
+          title: "Exchange rate (UGX to UGX)",
+          description: "1",
+          owner: "UGX per 1 UGX; used for quotations.",
+          status: "Active",
+        },
+        {
+          category: "Finance",
+          title: "Exchange rate (USD to UGX)",
+          description: "3750",
+          owner: "UGX per 1 USD; used for quotations.",
+          status: "Active",
+        },
+        {
+          category: "Finance",
+          title: "Exchange rate (EUR to UGX)",
+          description: "Not configured",
+          owner: "Set UGX per 1 EUR before creating a EUR quotation.",
+          status: "Active",
+        },
+        {
+          category: "Finance",
+          title: "Exchange rate (KES to UGX)",
+          description: "Not configured",
+          owner: "Set UGX per 1 KES before creating a KES quotation.",
           status: "Active",
         },
         {
@@ -1196,7 +1277,7 @@ function makeSeedRecord(module: DemoModule, seed: Partial<DemoRecord>, index: nu
     currency: seed.currency ?? "UGX",
     exchangeRate:
       seed.exchangeRate ?? (seed.currency === undefined || seed.currency === "UGX" ? 1 : 0),
-    status: seed.status ?? module.statuses[0] ?? "Draft",
+    status: module.key === "receipts" ? "" : (seed.status ?? module.statuses[0] ?? "Draft"),
     owner: seed.owner ?? "Miriam Atim",
     description: seed.description ?? "",
     category: seed.category ?? "",
@@ -1241,7 +1322,19 @@ function loadStoredState() {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("Stored demo data has an invalid format.");
     }
-    recordsByModule = { ...createInitialState(), ...(parsed as Record<string, DemoRecord[]>) };
+    const initialState = createInitialState();
+    const storedState = parsed as Record<string, DemoRecord[]>;
+    const storedSettings = Array.isArray(storedState.settings) ? storedState.settings : [];
+    recordsByModule = {
+      ...initialState,
+      ...storedState,
+      settings: [
+        ...storedSettings,
+        ...(initialState.settings ?? []).filter(
+          (setting) => !storedSettings.some((stored) => stored.title === setting.title),
+        ),
+      ],
+    };
   } catch (error) {
     console.error("Unable to load saved demo data; starting with sample records.", error);
     recordsByModule = createInitialState();
@@ -1291,12 +1384,21 @@ export function getProjectComments(projectId: string) {
   return projectCommentsById[projectId] ?? EMPTY_PROJECT_COMMENTS;
 }
 
-export function addProjectComment(projectId: string, body: string) {
+export function addProjectComment(projectId: string, body: string, taggedUser?: string) {
   loadStoredState();
   loadProjectComments();
   const project = (recordsByModule.projects ?? []).find((record) => record.id === projectId);
   if (!project || project.archived) {
     throw new Error("Comments can only be added to an active project.");
+  }
+  const tagged = taggedUser?.trim();
+  if (
+    tagged &&
+    !(recordsByModule.users ?? []).some(
+      (user) => user.title === tagged && user.status === "Active" && !user.archived,
+    )
+  ) {
+    throw new Error("Choose an active user to tag in the project comment.");
   }
   const text = body.trim();
   if (!text) throw new Error("A project comment cannot be empty.");
@@ -1307,6 +1409,7 @@ export function addProjectComment(projectId: string, body: string) {
     stage: project.status,
     actor: "Miriam Atim",
     createdAt: new Date().toISOString(),
+    ...(tagged ? { taggedUser: tagged } : {}),
   };
   projectCommentsById = {
     ...projectCommentsById,
@@ -1409,6 +1512,23 @@ export function useDemoRecords(moduleKey: string) {
 export function getDemoRecords(moduleKey: string) {
   loadStoredState();
   return recordsByModule[moduleKey] ?? [];
+}
+
+export function getExchangeRateToUGX(
+  currency: string,
+  settings: DemoRecord[] = getDemoRecords("settings"),
+): number | undefined {
+  const setting = settings.find((record) => record.title === `Exchange rate (${currency} to UGX)`);
+  if (!setting || setting.status !== "Active") return undefined;
+  const rate = Number(setting.description.replace(/[,\s]/g, ""));
+  return Number.isFinite(rate) && rate > 0 ? rate : undefined;
+}
+
+export function calculateReceiptOutstandingBalance(
+  invoice: Pick<DemoRecord, "amount" | "outstandingBalance">,
+  receiptTotal: number,
+) {
+  return Number(invoice.amount || 0) + Number(invoice.outstandingBalance || 0) - receiptTotal;
 }
 
 export function saveDemoRecord(

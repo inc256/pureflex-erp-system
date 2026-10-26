@@ -25,11 +25,10 @@ describe("App routing", () => {
     }
   });
 
-  it("matches direct project-linked task and transaction detail URLs", () => {
+  it("matches direct project-linked transaction detail URLs", () => {
     const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
 
     for (const path of [
-      "/tasks?record=tasks-1&fromProject=projects-1",
       "/quotations?record=quotations-1&fromProject=projects-1",
       "/invoices?record=invoices-1&fromProject=projects-1",
       "/receipts?record=receipts-1&fromProject=projects-1",
@@ -57,7 +56,6 @@ describe("App routing", () => {
         "/dashboard",
         "/quotations",
         "/projects",
-        "/tasks",
         "/notifications",
         "/approvals",
         "/invoices",
@@ -65,8 +63,10 @@ describe("App routing", () => {
         "/lpos",
         "/payment-vouchers",
         "/deliveries",
+        "/users",
         "/settings",
       ]),
     );
+    expect(ALL_NAV_ITEMS.find((item) => item.url === "/users")?.title).toBe("User Management");
   });
 });

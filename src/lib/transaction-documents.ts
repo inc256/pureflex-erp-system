@@ -104,7 +104,7 @@ const DOCUMENT_TITLES: Record<
   deliveries: {
     title: "Delivery Note",
     counterpartyLabel: "Delivered to",
-    amountLabel: "Declared value",
+    amountLabel: "Items total",
     acceptanceFields: ["Prepared by", "Delivered by", "Received by", "Date received"],
   },
 };
@@ -223,7 +223,7 @@ export function createTransactionDocument(
       ? [{ label: "Payment reference", value: record.paymentReference }]
       : []),
     ...(record.invoiceAllocation
-      ? [{ label: "Invoice allocation", value: record.invoiceAllocation }]
+      ? [{ label: "Related invoice", value: record.invoiceAllocation }]
       : []),
     ...(record.paymentAllocation !== undefined && record.paymentAllocation !== ""
       ? [
@@ -245,7 +245,7 @@ export function createTransactionDocument(
     companyName,
     title: config.title,
     number: record.reference,
-    status: record.status,
+    status: moduleKey === "receipts" ? "" : record.status,
     counterpartyLabel: config.counterpartyLabel,
     counterparty: record.counterparty || record.recipient || "Not specified",
     project: record.project,

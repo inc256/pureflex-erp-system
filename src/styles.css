@@ -187,7 +187,8 @@
       visibility: hidden !important;
     }
 
-    body *:not(.transaction-print-sheet):not(.transaction-print-sheet *):not(
+    body
+      *:not(.transaction-print-sheet):not(.transaction-print-sheet *):not(
         :has(.transaction-print-sheet)
       ) {
       display: none !important;
@@ -282,4 +283,29 @@
 
 @utility brand-stripe {
   background-image: linear-gradient(90deg, var(--primary) 0 66%, var(--secondary) 66% 100%);
+}
+
+@media screen and (min-width: 1536px) {
+  .transaction-document-layout {
+    --transaction-preview-scale: max(0.25, calc((100dvh - 12rem) / 297mm));
+    grid-template-columns: minmax(0, 1fr) calc(210mm * var(--transaction-preview-scale));
+  }
+
+  .transaction-preview-scroll {
+    width: calc(210mm * var(--transaction-preview-scale));
+    height: calc(297mm * var(--transaction-preview-scale));
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .transaction-preview-sheet {
+    width: 210mm;
+    height: 297mm;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 16mm;
+    transform: scale(var(--transaction-preview-scale));
+    transform-origin: top left;
+  }
 }

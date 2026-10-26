@@ -4,7 +4,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { downloadTransactionDocx, downloadTransactionPdf } from "@/lib/transaction-document-export";
 import { formatMoney } from "@/lib/format";
-import type { TransactionDocumentModel } from "@/lib/transaction-documents";
+import type {
+  TransactionDocumentLine,
+  TransactionDocumentModel,
+} from "@/lib/transaction-documents";
 import logo from "@/assets/logo.png";
 
 export function TransactionDocument({ model }: { model: TransactionDocumentModel }) {
@@ -49,8 +52,8 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
           </Button>
         </div>
       </div>
-      <div className="max-w-full overflow-x-auto pb-2">
-        <article className="transaction-print-sheet box-border min-h-[297mm] w-[210mm] max-w-none space-y-5 overflow-hidden rounded-lg border bg-white p-[16mm] text-slate-800 shadow-sm">
+      <div className="transaction-preview-scroll max-w-full overflow-x-auto pb-2">
+        <article className="transaction-print-sheet transaction-preview-sheet box-border min-h-[297mm] w-[210mm] max-w-none space-y-5 overflow-hidden rounded-lg border bg-white p-[16mm] text-slate-800 shadow-sm">
           <header className="flex flex-wrap items-start justify-between gap-4 border-b-4 border-primary pb-4">
             <div>
               <img
@@ -67,9 +70,11 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
                 {model.title}
               </h4>
               <p className="mt-1 break-all text-xs font-semibold text-slate-500">{model.number}</p>
-              <span className="mt-2 inline-flex rounded bg-emerald-700 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
-                {model.status}
-              </span>
+              {model.status && (
+                <span className="mt-2 inline-flex rounded bg-emerald-700 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
+                  {model.status}
+                </span>
+              )}
             </div>
           </header>
           <div className="grid gap-4 border-b py-4 sm:grid-cols-2">
@@ -105,32 +110,34 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[38rem] border-collapse text-left text-xs">
+            <table className="w-full table-fixed border-collapse text-left text-[10px]">
               <thead>
                 <tr className="bg-primary text-white">
-                  <th className="px-2 py-2 font-bold uppercase">No.</th>
-                  <th className="px-2 py-2 font-bold uppercase">Description</th>
-                  <th className="px-2 py-2 text-right font-bold uppercase">Qty</th>
-                  <th className="px-2 py-2 text-right font-bold uppercase">Unit price</th>
-                  <th className="px-2 py-2 text-right font-bold uppercase">Tax</th>
-                  <th className="px-2 py-2 text-right font-bold uppercase">Amount</th>
+                  <th className="w-[8%] px-1.5 py-2 font-bold uppercase">No.</th>
+                  <th className="w-[34%] px-1.5 py-2 font-bold uppercase">Description</th>
+                  <th className="w-[9%] px-1.5 py-2 text-right font-bold uppercase">Qty</th>
+                  <th className="w-[18%] px-1.5 py-2 text-right font-bold uppercase">Unit price</th>
+                  <th className="w-[10%] px-1.5 py-2 text-right font-bold uppercase">Tax</th>
+                  <th className="w-[21%] px-1.5 py-2 text-right font-bold uppercase">Amount</th>
                 </tr>
               </thead>
               <tbody>
                 {model.lines.map((item, index) => (
                   <tr key={`${item.itemNumber}-${index}`} className="border-b border-slate-200">
-                    <td className="px-2 py-3 align-top">{item.itemNumber}</td>
-                    <td className="max-w-64 whitespace-pre-wrap px-2 py-3 align-top">
+                    <td className="break-all px-1.5 py-3 align-top">{item.itemNumber}</td>
+                    <td className="break-words whitespace-pre-wrap px-1.5 py-3 align-top">
                       {item.description}
                     </td>
-                    <td className="px-2 py-3 text-right align-top">{item.quantity}</td>
-                    <td className="px-2 py-3 text-right align-top">
+                    <td className="break-words px-1.5 py-3 text-right align-top">
+                      {item.quantity}
+                    </td>
+                    <td className="break-words px-1.5 py-3 text-right align-top">
                       {item.unitPrice === null ? "—" : formatMoney(item.unitPrice, model.currency)}
                     </td>
-                    <td className="px-2 py-3 text-right align-top">
+                    <td className="break-words px-1.5 py-3 text-right align-top">
                       {item.taxRate === null ? "—" : `${item.taxRate}%`}
                     </td>
-                    <td className="px-2 py-3 text-right align-top">
+                    <td className="break-words px-1.5 py-3 text-right align-top">
                       {item.amount === null ? "—" : formatMoney(item.amount, model.currency)}
                     </td>
                   </tr>
@@ -176,5 +183,59 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
         </article>
       </div>
     </section>
+  );
+}
+
+export function LineItemsDisplay({
+  lines,
+  currency,
+  showTotal = false,
+}: {
+  lines: TransactionDocumentLine[];
+  currency: string;
+  showTotal?: boolean;
+}) {
+  const total = lines.reduce((sum, item) => sum + (item.amount ?? 0), 0);
+  return (
+    <div className="space-y-3">
+      <ol className="space-y-2">
+        {lines.map((item, index) => (
+          <li
+            key={`${item.itemNumber}-${index}`}
+            className="min-w-0 rounded-md border bg-background p-3"
+          >
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-1">
+              <div className="flex min-w-0 items-start gap-2">
+                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                  {item.itemNumber}
+                </span>
+                <p className="break-words whitespace-pre-wrap text-sm font-semibold">
+                  {item.description}
+                </p>
+              </div>
+              <p className="shrink-0 text-sm font-semibold tabular">
+                {item.amount === null ? "—" : formatMoney(item.amount, currency)}
+              </p>
+            </div>
+            <p className="mt-2 break-words text-xs text-muted-foreground">
+              Qty {item.quantity}
+              <span className="px-1.5">·</span>
+              Unit price {item.unitPrice === null ? "—" : formatMoney(item.unitPrice, currency)}
+              <span className="px-1.5">·</span>
+              Tax {item.taxRate === null ? "—" : `${item.taxRate}%`}
+              {item.taxAmount !== null && item.taxAmount > 0
+                ? ` (${formatMoney(item.taxAmount, currency)})`
+                : ""}
+            </p>
+          </li>
+        ))}
+      </ol>
+      {showTotal && (
+        <div className="flex justify-end gap-4 border-t pt-3 text-sm font-semibold">
+          <span>Total from line items</span>
+          <span className="tabular">{formatMoney(total, currency)}</span>
+        </div>
+      )}
+    </div>
   );
 }

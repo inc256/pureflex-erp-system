@@ -104,12 +104,14 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
   };
 
   drawHeader();
-  pdf.setFillColor(238, 246, 241);
-  pdf.roundedRect(left, y, right - left, 9, 1, 1, "F");
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(8);
-  pdf.setTextColor(GREEN);
-  pdf.text(model.status.toUpperCase(), left + 3, y + 6);
+  if (model.status) {
+    pdf.setFillColor(238, 246, 241);
+    pdf.roundedRect(left, y, right - left, 9, 1, 1, "F");
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(8);
+    pdf.setTextColor(GREEN);
+    pdf.text(model.status.toUpperCase(), left + 3, y + 6);
+  }
   pdf.setTextColor(MUTED);
   pdf.text(`Date: ${model.date}`, right - 3, y + 6, { align: "right" });
   y += 15;
@@ -329,7 +331,11 @@ export async function downloadTransactionDocx(model: TransactionDocumentModel) {
     }),
     new Paragraph({
       children: [
-        new TextRun({ text: `${model.number} · ${model.status}`, bold: true, color: GREEN }),
+        new TextRun({
+          text: [model.number, model.status].filter(Boolean).join(" · "),
+          bold: true,
+          color: GREEN,
+        }),
       ],
       spacing: { after: 240 },
     }),

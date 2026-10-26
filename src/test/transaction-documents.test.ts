@@ -65,9 +65,28 @@ describe("transaction document data", () => {
     const quotation = createTransactionDocument("quotations", getDemoRecords("quotations")[0]);
 
     expect(receipt.amountLabel).toBe("Amount received");
+    expect(receipt.status).toBe("");
     expect(receipt.acceptanceFields).toEqual([]);
     expect(quotation.amountLabel).toBe("Quoted total");
     expect(quotation.acceptanceFields).toContain("Authorized signature");
+  });
+
+  it("labels a receipt's related invoice in its document metadata", () => {
+    const receipt = saveDemoRecord("receipts", {
+      reference: "RCT-2026-999",
+      title: "Invoice payment",
+      invoiceAllocation: "INV-2026-071",
+      date: "2026-10-26",
+      amount: 100,
+      currency: "UGX",
+      status: "Partially allocated",
+    });
+    const document = createTransactionDocument("receipts", receipt);
+
+    expect(document.metadata).toContainEqual({
+      label: "Related invoice",
+      value: "INV-2026-071",
+    });
   });
 
   it("parses item tax and includes it in the line total", () => {
@@ -90,6 +109,46 @@ describe("transaction document data", () => {
       taxAmount: 36,
       amount: 236,
     });
+  });
+
+  it("parses multiple structured line items for detailed record display", () => {
+    resetDemoData();
+    const invoice = saveDemoRecord("invoices", {
+      reference: "INV-2026-997",
+      title: "Data centre assessment",
+      date: "2026-10-24",
+      amount: 9_395_000,
+      currency: "UGX",
+      status: "Unpaid",
+      lineItems: JSON.stringify([
+        {
+          description: "Data centre assessment",
+          quantity: "1",
+          unitPrice: "9200000",
+          taxRate: "0",
+        },
+        { description: "Cables", quantity: "13", unitPrice: "15000", taxRate: "0" },
+      ]),
+    });
+
+    const document = createTransactionDocument("invoices", invoice);
+
+    expect(document.lines).toMatchObject([
+      {
+        description: "Data centre assessment",
+        quantity: "1",
+        unitPrice: 9_200_000,
+        taxRate: 0,
+        amount: 9_200_000,
+      },
+      {
+        description: "Cables",
+        quantity: "13",
+        unitPrice: 15_000,
+        taxRate: 0,
+        amount: 195_000,
+      },
+    ]);
   });
 
   it("shows the quotation validity date without requiring a linked project", () => {

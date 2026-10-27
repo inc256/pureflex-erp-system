@@ -2,6 +2,7 @@ import {
   AlignmentType,
   BorderStyle,
   Document,
+  Footer,
   ImageRun,
   Packer,
   Paragraph,
@@ -51,7 +52,7 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
   const pageHeight = pdf.internal.pageSize.getHeight();
   const left = 16;
   const right = pageWidth - 16;
-  const bottom = pageHeight - 18;
+  const bottom = pageHeight - 30;
   let y = 18;
 
   const drawHeader = () => {
@@ -104,14 +105,6 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
   };
 
   drawHeader();
-  if (model.status) {
-    pdf.setFillColor(238, 246, 241);
-    pdf.roundedRect(left, y, right - left, 9, 1, 1, "F");
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(8);
-    pdf.setTextColor(GREEN);
-    pdf.text(model.status.toUpperCase(), left + 3, y + 6);
-  }
   pdf.setTextColor(MUTED);
   pdf.text(`Date: ${model.date}`, right - 3, y + 6, { align: "right" });
   y += 15;
@@ -119,9 +112,22 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(9);
   pdf.setTextColor(RED);
-  pdf.text(model.counterpartyLabel.toUpperCase(), left, y);
+  pdf.text((model.attention?.title ? "ATTENTION" : model.counterpartyLabel).toUpperCase(), left, y);
   y += 6;
-  addLabelValue("Name", model.counterparty, left, left + 30, right - left - 30);
+  if (model.attention?.title) {
+    addLabelValue("Title", model.attention.title, left, left + 30, right - left - 30);
+    addLabelValue("Company", model.counterparty, left, left + 30, right - left - 30);
+  } else {
+    addLabelValue("Name", model.counterparty, left, left + 30, right - left - 30);
+  }
+  if (model.attention) {
+    if (model.attention.contact)
+      addLabelValue("Contact", model.attention.contact, left, left + 30, right - left - 30);
+    if (model.attention.location)
+      addLabelValue("Location", model.attention.location, left, left + 30, right - left - 30);
+    if (model.attention.email)
+      addLabelValue("Email", model.attention.email, left, left + 30, right - left - 30);
+  }
   if (model.project) addLabelValue("Project", model.project, left, left + 30, right - left - 30);
   if (model.dueDate !== "—")
     addLabelValue(model.dueDateLabel, model.dueDate, left, left + 30, right - left - 30);
@@ -148,9 +154,8 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
   const tableColumns = {
     number: left,
     description: left + 14,
-    quantity: right - 82,
-    unitPrice: right - 59,
-    tax: right - 34,
+    quantity: right - 68,
+    unitPrice: right - 43,
     amount: right,
   };
   ensureSpace(13);
@@ -163,7 +168,6 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
   pdf.text("DESCRIPTION", tableColumns.description, y + 5.3);
   pdf.text("QTY", tableColumns.quantity, y + 5.3, { align: "right" });
   pdf.text("UNIT PRICE", tableColumns.unitPrice, y + 5.3, { align: "right" });
-  pdf.text("TAX", tableColumns.tax, y + 5.3, { align: "right" });
   pdf.text("AMOUNT", tableColumns.amount - 2, y + 5.3, { align: "right" });
   y += 8;
 
@@ -190,21 +194,26 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
     pdf.text(formatDocumentMoney(item.unitPrice, model.currency), tableColumns.unitPrice, y + 5, {
       align: "right",
     });
-    pdf.text(item.taxRate === null ? "—" : `${item.taxRate}%`, tableColumns.tax, y + 5, {
-      align: "right",
-    });
     pdf.text(formatDocumentMoney(item.amount, model.currency), tableColumns.amount - 2, y + 5, {
       align: "right",
     });
     y += rowHeight;
   });
 
-  ensureSpace(22);
-  y += 7;
+  ensureSpace(32);
+  y += 5;
   pdf.setDrawColor(BORDER);
   pdf.line(right - 68, y, right, y);
-  y += 8;
+  y += 6;
   pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(8);
+  pdf.setTextColor(MUTED);
+  pdf.text("Subtotal", right - 68, y);
+  pdf.text(formatMoney(model.subtotal, model.currency), right, y, { align: "right" });
+  y += 6;
+  pdf.text(`Tax (${model.taxRate}%)`, right - 68, y);
+  pdf.text(formatMoney(model.taxAmount, model.currency), right, y, { align: "right" });
+  y += 7;
   pdf.setFontSize(10);
   pdf.setTextColor(RED);
   pdf.text(model.amountLabel, right - 68, y);
@@ -225,25 +234,14 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
     y += notesLines.length * 4.5 + 5;
   }
 
-  if (model.acceptanceFields.length) {
-    ensureSpace(12 + Math.ceil(model.acceptanceFields.length / 2) * 20);
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(8);
-    pdf.setTextColor(RED);
-    pdf.text("AUTHORIZATION / ACKNOWLEDGEMENT", left, y);
-    y += 8;
-    model.acceptanceFields.forEach((field, index) => {
-      const column = index % 2;
-      const row = Math.floor(index / 2);
-      const x = left + column * ((right - left) / 2);
-      const fieldY = y + row * 18;
-      pdf.setFont("helvetica", "normal");
-      pdf.setFontSize(7);
-      pdf.setTextColor(MUTED);
-      pdf.text(field, x, fieldY);
-      pdf.setDrawColor(BORDER);
-      pdf.line(x, fieldY + 8, x + (right - left) / 2 - 8, fieldY + 8);
-    });
+  if (model.signatureDataUrl) {
+    ensureSpace(26);
+    pdf.addImage(model.signatureDataUrl, "PNG", left, y, 35, 16);
+    y += 18;
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(7);
+    pdf.setTextColor(MUTED);
+    pdf.text(`Digitally signed by ${model.signerName}`, left, y);
   }
 
   const pages = pdf.getNumberOfPages();
@@ -252,6 +250,10 @@ export function downloadTransactionPdf(model: TransactionDocumentModel) {
     pdf.setFont("helvetica", "normal");
     pdf.setFontSize(7);
     pdf.setTextColor(MUTED);
+    const companyFooter = pdf.splitTextToSize(model.footerDetails.join("  ·  "), right - left);
+    if (companyFooter.length) {
+      pdf.text(companyFooter, left, pageHeight - 22);
+    }
     pdf.text(model.disclaimer, left, pageHeight - 10, { maxWidth: right - left - 18 });
     pdf.text(`${page} / ${pages}`, right, pageHeight - 10, { align: "right" });
   }
@@ -332,23 +334,57 @@ export async function downloadTransactionDocx(model: TransactionDocumentModel) {
     new Paragraph({
       children: [
         new TextRun({
-          text: [model.number, model.status].filter(Boolean).join(" · "),
+          text: model.number,
           bold: true,
-          color: GREEN,
+          color: MUTED,
         }),
       ],
       spacing: { after: 240 },
     }),
     new Paragraph({
       children: [
-        new TextRun({ text: model.counterpartyLabel.toUpperCase(), bold: true, color: GREEN }),
+        new TextRun({
+          text: (model.attention?.title ? "ATTENTION" : model.counterpartyLabel).toUpperCase(),
+          bold: true,
+          color: GREEN,
+        }),
       ],
       spacing: { after: 80 },
     }),
-    new Paragraph({
-      children: [new TextRun({ text: model.counterparty, bold: true })],
-      spacing: { after: 80 },
-    }),
+    ...(model.attention?.title
+      ? [
+          new Paragraph({
+            children: [new TextRun({ text: `Title: ${model.attention.title}`, bold: true })],
+            spacing: { after: 80 },
+          }),
+          new Paragraph({
+            children: [new TextRun({ text: `Company: ${model.counterparty}`, bold: true })],
+            spacing: { after: 80 },
+          }),
+        ]
+      : [
+          new Paragraph({
+            children: [new TextRun({ text: model.counterparty, bold: true })],
+            spacing: { after: 80 },
+          }),
+        ]),
+    ...(model.attention
+      ? [
+          ...[
+            ["Contact", model.attention.contact],
+            ["Location", model.attention.location],
+            ["Email", model.attention.email],
+          ]
+            .filter(([, value]) => value)
+            .map(
+              ([label, value]) =>
+                new Paragraph({
+                  children: [new TextRun({ text: `${label}: ${value}` })],
+                  spacing: { after: 80 },
+                }),
+            ),
+        ]
+      : []),
     ...(model.project
       ? [
           new Paragraph({
@@ -383,18 +419,37 @@ export async function downloadTransactionDocx(model: TransactionDocumentModel) {
     }),
     docTable(
       [
-        ["No.", "Description", "Qty", "Unit price", "Tax (%)", "Amount"],
+        ["No.", "Description", "Qty", "Unit price", "Amount"],
         ...model.lines.map((item) => [
           item.itemNumber,
           item.description,
           item.quantity,
           formatDocumentMoney(item.unitPrice, model.currency),
-          item.taxRate === null ? "—" : `${item.taxRate}%`,
           formatDocumentMoney(item.amount, model.currency),
         ]),
       ],
-      [800, 3700, 900, 1700, 900, 1700],
+      [800, 4300, 1000, 1900, 1700],
     ),
+    new Paragraph({
+      alignment: AlignmentType.RIGHT,
+      children: [
+        new TextRun({
+          text: `Subtotal: ${formatMoney(model.subtotal, model.currency)}`,
+          color: MUTED,
+        }),
+      ],
+      spacing: { before: 180 },
+    }),
+    new Paragraph({
+      alignment: AlignmentType.RIGHT,
+      children: [
+        new TextRun({
+          text: `Tax (${model.taxRate}%): ${formatMoney(model.taxAmount, model.currency)}`,
+          color: MUTED,
+        }),
+      ],
+      spacing: { before: 80 },
+    }),
     new Paragraph({
       alignment: AlignmentType.RIGHT,
       children: [
@@ -407,22 +462,31 @@ export async function downloadTransactionDocx(model: TransactionDocumentModel) {
       ],
       spacing: { before: 180, after: 180 },
     }),
-    ...(model.acceptanceFields.length
-      ? [
-          new Paragraph({
-            children: [
-              new TextRun({ text: "AUTHORIZATION / ACKNOWLEDGEMENT", bold: true, color: RED }),
-            ],
-            spacing: { before: 240, after: 100 },
-          }),
-          ...model.acceptanceFields.map(
-            (field) =>
-              new Paragraph({
-                children: [new TextRun({ text: `${field}:  ______________________________` })],
-                spacing: { before: 160, after: 160 },
-              }),
-          ),
-        ]
+    ...(model.signatureDataUrl
+      ? (() => {
+          const signatureBase64 = model.signatureDataUrl.split(",")[1];
+          if (!signatureBase64) {
+            throw new Error("The selected user's signature image is invalid.");
+          }
+          const signatureBytes = Uint8Array.from(atob(signatureBase64), (character) =>
+            character.charCodeAt(0),
+          );
+          return [
+            new Paragraph({
+              children: [
+                new ImageRun({
+                  data: signatureBytes,
+                  transformation: { width: 140, height: 64 },
+                  type: "png",
+                }),
+              ],
+              spacing: { before: 160 },
+            }),
+            new Paragraph({
+              children: [new TextRun({ text: `Digitally signed by ${model.signerName}` })],
+            }),
+          ];
+        })()
       : []),
     ...(model.notes
       ? [
@@ -450,6 +514,22 @@ export async function downloadTransactionDocx(model: TransactionDocumentModel) {
             size: { width: 11906, height: 16838 },
             margin: { top: 850, right: 850, bottom: 850, left: 850 },
           },
+        },
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: model.footerDetails.join("  ·  "),
+                    color: MUTED,
+                    size: 16,
+                  }),
+                ],
+                border: { top: { ...border, space: 6 } },
+              }),
+            ],
+          }),
         },
         children: paragraphs,
       },

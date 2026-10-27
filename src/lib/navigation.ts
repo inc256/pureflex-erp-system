@@ -8,7 +8,6 @@ import {
   ShoppingCart,
   Banknote,
   PackageCheck,
-  ClipboardCheck,
   Settings,
   UsersRound,
   type LucideIcon,
@@ -32,10 +31,6 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Quotation",
     items: [{ title: "Quotations", url: "/quotations", icon: FileText, status: "demo" }],
-  },
-  {
-    label: "Approvals",
-    items: [{ title: "Approvals", url: "/approvals", icon: ClipboardCheck, status: "demo" }],
   },
   {
     label: "Updates",

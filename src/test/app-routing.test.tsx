@@ -45,11 +45,11 @@ describe("App routing", () => {
     expect(ALL_NAV_ITEMS.some((item) => item.url === "/my-projects")).toBe(false);
   });
 
-  it("keeps dashboard and quotations prominent and exposes approvals, notifications and settings", () => {
+  it("keeps dashboard and quotations prominent and exposes notifications and settings", () => {
     expect(ALL_NAV_ITEMS[0]).toMatchObject({ title: "Dashboard", url: "/dashboard" });
     expect(ALL_NAV_ITEMS[1]).toMatchObject({ title: "Quotations", url: "/quotations" });
     expect(ALL_NAV_ITEMS.some((item) => item.url === "/notifications")).toBe(true);
-    expect(ALL_NAV_ITEMS.some((item) => item.url === "/approvals")).toBe(true);
+    expect(ALL_NAV_ITEMS.some((item) => item.url === "/approvals")).toBe(false);
     expect(ALL_NAV_ITEMS.some((item) => item.url === "/issues")).toBe(false);
     expect(new Set(ALL_NAV_ITEMS.map((item) => item.url))).toEqual(
       new Set([
@@ -57,7 +57,6 @@ describe("App routing", () => {
         "/quotations",
         "/projects",
         "/notifications",
-        "/approvals",
         "/invoices",
         "/receipts",
         "/lpos",

@@ -6,7 +6,6 @@ import {
   BriefcaseBusiness,
   CalendarClock,
   CircleAlert,
-  ClipboardCheck,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/common/PageHeader";
@@ -38,23 +37,21 @@ function DashboardPage() {
   const vouchers = useDemoRecords("payment-vouchers").filter(
     (row) => !row.archived && row.status === "Paid",
   );
-  const approvals = useDemoRecords("approvals").filter(
-    (row) => !row.archived && row.status === "Awaiting review",
-  );
   const issues = useDemoRecords("issues").filter(
     (row) => !row.archived && row.status !== "Resolved" && row.status !== "Closed",
   );
   const dueProjects = projects
     .filter((project) => project.dueDate && !["Completed", "Cancelled"].includes(project.status))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const overdue = dueProjects.filter((project) => project.dueDate < todayEAT());
+  const bidClosed = dueProjects.filter((project) => project.dueDate <= todayEAT());
+  const upcoming = dueProjects.length - bidClosed.length;
 
   const widgetMap = useMemo(
     () => ({
       delivery: (
         <DeliveryWidget
           rows={dueProjects}
-          overdueCount={overdue.length}
+          bidClosedCount={bidClosed.length}
           onOpen={() => router.history.push("/projects")}
         />
       ),
@@ -69,7 +66,7 @@ function DashboardPage() {
         />
       ),
     }),
-    [dueProjects, issues, overdue.length, router],
+    [bidClosed.length, dueProjects, issues, router],
   );
 
   return (
@@ -98,8 +95,8 @@ function DashboardPage() {
             value={String(
               projects.filter((row) => !["Completed", "Cancelled"].includes(row.status)).length,
             )}
-            detail={`${overdue.length} overdue · ${dueProjects.length - overdue.length} upcoming`}
-            tone={overdue.length ? "warning" : "default"}
+            detail={`${bidClosed.length} bids closed · ${upcoming} upcoming`}
+            tone={bidClosed.length ? "warning" : "default"}
             onClick={() => router.history.push("/projects")}
           />
           <MetricCard
@@ -115,14 +112,6 @@ function DashboardPage() {
             value={sumMoney(supplierInvoices)}
             detail={`${sumMoney(vouchers)} paid via vouchers`}
             onClick={() => router.history.push("/supplier-invoices")}
-          />
-          <MetricCard
-            icon={<ClipboardCheck aria-hidden="true" />}
-            label="Awaiting approval"
-            value={String(approvals.length)}
-            detail="Decisions require a reason"
-            tone={approvals.length ? "warning" : "default"}
-            onClick={() => router.history.push("/approvals")}
           />
         </div>
       </section>
@@ -189,11 +178,11 @@ function MetricCard({
 
 function DeliveryWidget({
   rows,
-  overdueCount,
+  bidClosedCount,
   onOpen,
 }: {
   rows: DemoRecord[];
-  overdueCount: number;
+  bidClosedCount: number;
   onOpen: () => void;
 }) {
   return (
@@ -203,9 +192,14 @@ function DeliveryWidget({
           <CardTitle className="flex items-center gap-2 text-base">
             <CalendarClock className="size-4" /> Project delivery
           </CardTitle>
-          <CardDescription>Upcoming and overdue deadlines</CardDescription>
+          <CardDescription>Upcoming and bid-closed deadlines</CardDescription>
         </div>
-        {overdueCount > 0 && <StatusBadge label={`${overdueCount} overdue`} tone="danger" />}
+        {bidClosedCount > 0 && (
+          <StatusBadge
+            label={`${bidClosedCount} bid${bidClosedCount === 1 ? "" : "s"} closed`}
+            tone="danger"
+          />
+        )}
       </CardHeader>
       <CardContent className="space-y-2">
         {rows.length === 0 ? (
@@ -225,7 +219,9 @@ function DeliveryWidget({
               </span>
               <span className="shrink-0 text-right">
                 <span className="block text-sm tabular">{formatDate(row.dueDate)}</span>
-                <span className="text-xs text-muted-foreground">{row.status}</span>
+                <span className="text-xs text-muted-foreground">
+                  {row.dueDate <= todayEAT() ? "Bid closed" : row.status}
+                </span>
               </span>
             </button>
           ))

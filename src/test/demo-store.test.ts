@@ -4,9 +4,11 @@ import {
   addProjectComment,
   archiveDemoRecord,
   calculateReceiptOutstandingBalance,
+  generateNextReference,
   getDemoRecords,
   getExchangeRateToUGX,
   getProjectComments,
+  isValidReferenceFormat,
   resetDemoData,
   saveDemoRecord,
 } from "@/lib/demo-store";
@@ -20,6 +22,52 @@ describe("local demo workspace", () => {
     expect(keys.has("projects")).toBe(true);
     expect(keys.has("payment-vouchers")).toBe(true);
     expect(keys.has("users")).toBe(true);
+    expect(keys.has("approvals")).toBe(false);
+  });
+
+  it("generates references from per-module templates configured in Settings", () => {
+    const projectModule = DEMO_MODULES.find((item) => item.key === "projects");
+    const existing = getDemoRecords("projects")[0];
+    const settings = getDemoRecords("settings");
+    const projectFormat = settings.find((item) => item.title === "Reference format · projects");
+    if (!projectModule || !existing) throw new Error("Project test data is unavailable.");
+    expect(projectFormat?.description).toBe("{PREFIX}-{YYYY}-{SEQ}");
+    for (const key of [
+      "receipts",
+      "payment-vouchers",
+      "supplier-invoices",
+      "deliveries",
+      "documents",
+    ]) {
+      expect(settings.some((item) => item.title === `Reference format · ${key}`)).toBe(true);
+      const module = DEMO_MODULES.find((item) => item.key === key);
+      if (!module) throw new Error(`Missing ${key} module test fixture.`);
+      expect(generateNextReference(module, [], settings, 2026)).toBe(
+        `${module.referencePrefix}-2026-001`,
+      );
+    }
+    expect(settings.some((item) => item.title === "Project reference format")).toBe(false);
+    expect(settings.some((item) => item.title === "Customer invoice format")).toBe(false);
+
+    const generated = generateNextReference(
+      projectModule,
+      [{ ...existing, reference: "PRJ-2026-007" }],
+      settings,
+      2026,
+    );
+    expect(generated).toBe("PRJ-2026-008");
+    expect(isValidReferenceFormat("{PREFIX}/{YYYY}/{SEQ}")).toBe(true);
+    expect(isValidReferenceFormat("PRJ-{SEQ}")).toBe(false);
+    expect(() =>
+      generateNextReference(
+        projectModule,
+        [],
+        settings.map((item) =>
+          item.title === "Reference format · projects" ? { ...item, description: "bad" } : item,
+        ),
+        2026,
+      ),
+    ).toThrow(/must contain/);
   });
 
   it("provides editable demo registers for each administration module", () => {
@@ -33,8 +81,25 @@ describe("local demo workspace", () => {
     expect(
       settings?.fields.some((field) => field.key === "category" && field.options?.length),
     ).toBe(true);
+    const customers = DEMO_MODULES.find((module) => module.key === "customers");
+    expect(
+      ["location", "counterparty", "owner"].every((key) =>
+        customers?.fields.some((field) => field.key === key && field.required),
+      ),
+    ).toBe(true);
+    const quotations = DEMO_MODULES.find((module) => module.key === "quotations");
+    expect(
+      ["attentionTitle", "recipientLocation", "recipientContact", "recipientEmail"].every((key) =>
+        quotations?.fields.some((field) => field.key === key && field.required),
+      ),
+    ).toBe(true);
     expect(audit?.action).toBe("audit");
     expect(audit?.fields.some((field) => field.key === "description")).toBe(true);
+    expect(
+      settings?.seeds.some(
+        (setting) => setting.title === "TIN" && setting.category === "Company profile",
+      ),
+    ).toBe(true);
   });
 
   it("persists local record edits and audit events without a backend", () => {
@@ -77,6 +142,56 @@ describe("local demo workspace", () => {
     expect(() => addProjectComment(project.id, "Needs review.", "Unknown User")).toThrow(
       "Choose an active user to tag in the project comment.",
     );
+  });
+
+  it("allows project comments to tag linked receipts, invoices and files", () => {
+    resetDemoData();
+    const project = getDemoRecords("projects")[0];
+    const invoice = getDemoRecords("invoices").find((record) => record.project === project.title);
+    const receipt = getDemoRecords("receipts").find((record) => record.project === project.title);
+    if (!invoice || !receipt) throw new Error("Linked comment test records are unavailable.");
+    const file = saveDemoRecord("documents", {
+      reference: "DOC-2026-998",
+      title: "Installation photos",
+      counterparty: `${project.reference} · ${project.title}`,
+      project: "",
+      status: "Available",
+    });
+
+    const comment = addProjectComment(project.id, "Review these records.", undefined, [
+      { moduleKey: "invoices", recordId: invoice.id },
+      { moduleKey: "receipts", recordId: receipt.id },
+      { moduleKey: "documents", recordId: file.id },
+    ]);
+
+    expect(comment.linkedRecords).toEqual([
+      {
+        moduleKey: "invoices",
+        moduleLabel: "Customer invoice",
+        recordId: invoice.id,
+        reference: invoice.reference,
+        title: invoice.title,
+      },
+      {
+        moduleKey: "receipts",
+        moduleLabel: "Receipt",
+        recordId: receipt.id,
+        reference: receipt.reference,
+        title: receipt.title,
+      },
+      {
+        moduleKey: "documents",
+        moduleLabel: "File",
+        recordId: file.id,
+        reference: file.reference,
+        title: file.title,
+      },
+    ]);
+    expect(() =>
+      addProjectComment(project.id, "Invalid tag.", undefined, [
+        { moduleKey: "users", recordId: getDemoRecords("users")[0].id },
+      ]),
+    ).toThrow("Choose a supported project-related record to tag.");
   });
 
   it("requires a validity date for quotations while keeping project links optional", () => {
@@ -166,9 +281,9 @@ describe("local demo workspace", () => {
     ];
 
     for (const key of itemizedModules) {
-      expect(DEMO_MODULES.find((module) => module.key === key)?.fields).toContainEqual(
-        expect.objectContaining({ key: "lineItems", required: true }),
-      );
+      const fields = DEMO_MODULES.find((module) => module.key === key)?.fields;
+      expect(fields).toContainEqual(expect.objectContaining({ key: "lineItems", required: true }));
+      expect(fields).toContainEqual(expect.objectContaining({ key: "taxRate" }));
     }
   });
 
@@ -208,6 +323,11 @@ describe("local demo workspace", () => {
     expect(invoices?.fields.find((field) => field.key === "outstandingBalance")?.type).toBe(
       "readonly",
     );
+    expect(
+      DEMO_MODULES.find((item) => item.key === "users")?.fields.find(
+        (field) => field.key === "digitalSignature",
+      )?.type,
+    ).toBe("signature");
     expect(receipts?.fields.find((field) => field.key === "invoiceAllocation")).toMatchObject({
       label: "Related invoice",
       type: "select",

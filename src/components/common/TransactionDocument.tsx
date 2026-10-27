@@ -53,7 +53,7 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
         </div>
       </div>
       <div className="transaction-preview-scroll max-w-full overflow-x-auto pb-2">
-        <article className="transaction-print-sheet transaction-preview-sheet box-border min-h-[297mm] w-[210mm] max-w-none space-y-5 overflow-hidden rounded-lg border bg-white p-[16mm] text-slate-800 shadow-sm">
+        <article className="transaction-print-sheet transaction-preview-sheet box-border flex min-h-[297mm] w-[210mm] max-w-none flex-col gap-5 overflow-hidden rounded-lg border bg-white p-[16mm] text-slate-800 shadow-sm">
           <header className="flex flex-wrap items-start justify-between gap-4 border-b-4 border-primary pb-4">
             <div>
               <img
@@ -64,25 +64,45 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
               {model.companyName !== "Pureflex Systems Integration Ltd" && (
                 <p className="mt-1 text-xs font-semibold text-slate-700">{model.companyName}</p>
               )}
+              {model.footerDetails.length > 0 && (
+                <p className="mt-1 max-w-xs text-[9px] leading-relaxed text-slate-500">
+                  {model.footerDetails
+                    .filter((detail) => !detail.startsWith("Company:"))
+                    .join(" · ")}
+                </p>
+              )}
             </div>
             <div className="min-w-40 text-left sm:text-right">
               <h4 className="text-xl font-extrabold uppercase tracking-wider text-primary">
                 {model.title}
               </h4>
               <p className="mt-1 break-all text-xs font-semibold text-slate-500">{model.number}</p>
-              {model.status && (
-                <span className="mt-2 inline-flex rounded bg-emerald-700 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
-                  {model.status}
-                </span>
-              )}
             </div>
           </header>
           <div className="grid gap-4 border-b py-4 sm:grid-cols-2">
             <div>
               <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-emerald-700">
-                {model.counterpartyLabel}
+                {model.attention?.title ? "Attention" : model.counterpartyLabel}
               </p>
-              <p className="break-words text-sm font-semibold">{model.counterparty}</p>
+              {model.attention?.title && (
+                <p className="break-words text-sm font-semibold">{model.attention.title}</p>
+              )}
+              <p className="break-words text-sm font-semibold">
+                {model.attention?.title ? `Company: ${model.counterparty}` : model.counterparty}
+              </p>
+              {model.attention &&
+                [
+                  ["Contact", model.attention.contact],
+                  ["Location", model.attention.location],
+                  ["Email", model.attention.email],
+                ].map(
+                  ([label, value]) =>
+                    value && (
+                      <p key={label} className="mt-1 break-words text-xs text-slate-600">
+                        <span className="font-medium">{label}:</span> {value}
+                      </p>
+                    ),
+                )}
               {model.project && (
                 <p className="mt-1 break-words text-xs text-slate-600">Project: {model.project}</p>
               )}
@@ -117,8 +137,7 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
                   <th className="w-[34%] px-1.5 py-2 font-bold uppercase">Description</th>
                   <th className="w-[9%] px-1.5 py-2 text-right font-bold uppercase">Qty</th>
                   <th className="w-[18%] px-1.5 py-2 text-right font-bold uppercase">Unit price</th>
-                  <th className="w-[10%] px-1.5 py-2 text-right font-bold uppercase">Tax</th>
-                  <th className="w-[21%] px-1.5 py-2 text-right font-bold uppercase">Amount</th>
+                  <th className="w-[31%] px-1.5 py-2 text-right font-bold uppercase">Amount</th>
                 </tr>
               </thead>
               <tbody>
@@ -135,9 +154,6 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
                       {item.unitPrice === null ? "—" : formatMoney(item.unitPrice, model.currency)}
                     </td>
                     <td className="break-words px-1.5 py-3 text-right align-top">
-                      {item.taxRate === null ? "—" : `${item.taxRate}%`}
-                    </td>
-                    <td className="break-words px-1.5 py-3 text-right align-top">
                       {item.amount === null ? "—" : formatMoney(item.amount, model.currency)}
                     </td>
                   </tr>
@@ -145,13 +161,27 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
               </tbody>
             </table>
           </div>
-          <div className="ml-auto flex max-w-sm items-center justify-between gap-4 border-t-2 border-slate-300 pt-3">
-            <span className="font-bold uppercase tracking-wide text-primary">
-              {model.amountLabel}
-            </span>
-            <span className="text-base font-extrabold tabular">
-              {formatMoney(model.amount, model.currency)}
-            </span>
+          <div className="ml-auto w-full max-w-sm space-y-2 border-t-2 border-slate-300 pt-3 text-sm">
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-600">Subtotal</span>
+              <span className="font-semibold tabular">
+                {formatMoney(model.subtotal, model.currency)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-600">Tax ({model.taxRate}%)</span>
+              <span className="font-semibold tabular">
+                {formatMoney(model.taxAmount, model.currency)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-4 border-t pt-2">
+              <span className="font-bold uppercase tracking-wide text-primary">
+                {model.amountLabel}
+              </span>
+              <span className="text-base font-extrabold tabular">
+                {formatMoney(model.amount, model.currency)}
+              </span>
+            </div>
           </div>
           {model.notes && (
             <section className="border-t pt-3">
@@ -163,22 +193,21 @@ export function TransactionDocument({ model }: { model: TransactionDocumentModel
               </p>
             </section>
           )}
-          {model.acceptanceFields.length > 0 && (
-            <section className="grid gap-x-8 gap-y-6 border-t pt-4 sm:grid-cols-2">
-              {model.acceptanceFields.map((field, index) => (
-                <div
-                  key={`${field}-${index}`}
-                  className="border-b border-dotted border-slate-400 pb-2"
-                >
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    {field}
-                  </p>
-                </div>
-              ))}
+          {model.signatureDataUrl && (
+            <section className="border-t pt-3">
+              <img
+                src={model.signatureDataUrl}
+                alt={`Digital signature of ${model.signerName}`}
+                className="mb-1 h-12 max-w-40 object-contain object-left"
+              />
+              <p className="text-[10px] text-slate-600">Digitally signed by {model.signerName}</p>
             </section>
           )}
-          <footer className="border-t pt-3 text-[10px] leading-relaxed text-slate-500">
-            {model.disclaimer}
+          <footer className="mt-auto border-t pt-3 text-[10px] leading-relaxed text-slate-500">
+            {model.footerDetails.length > 0 && (
+              <p className="mb-1 font-medium">{model.footerDetails.join(" · ")}</p>
+            )}
+            <p>{model.disclaimer}</p>
           </footer>
         </article>
       </div>
@@ -221,18 +250,13 @@ export function LineItemsDisplay({
               Qty {item.quantity}
               <span className="px-1.5">·</span>
               Unit price {item.unitPrice === null ? "—" : formatMoney(item.unitPrice, currency)}
-              <span className="px-1.5">·</span>
-              Tax {item.taxRate === null ? "—" : `${item.taxRate}%`}
-              {item.taxAmount !== null && item.taxAmount > 0
-                ? ` (${formatMoney(item.taxAmount, currency)})`
-                : ""}
             </p>
           </li>
         ))}
       </ol>
       {showTotal && (
         <div className="flex justify-end gap-4 border-t pt-3 text-sm font-semibold">
-          <span>Total from line items</span>
+          <span>Line-item subtotal</span>
           <span className="tabular">{formatMoney(total, currency)}</span>
         </div>
       )}

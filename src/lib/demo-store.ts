@@ -12,6 +12,7 @@ export type DemoField = {
     | "email"
     | "checkbox"
     | "readonly"
+    | "signature"
     | "projectUpdates";
   required?: boolean;
   options?: string[];
@@ -48,7 +49,16 @@ export type ProjectComment = {
   actor: string;
   createdAt: string;
   taggedUser?: string;
+  linkedRecords?: {
+    moduleKey: string;
+    moduleLabel: string;
+    recordId: string;
+    reference: string;
+    title: string;
+  }[];
 };
+
+export type ProjectCommentRecordLink = { moduleKey: string; recordId: string };
 
 export type ProjectUpdate = {
   id: string;
@@ -67,7 +77,7 @@ export type DemoModule = {
   fields: DemoField[];
   statuses: string[];
   seeds: Partial<DemoRecord>[];
-  action?: "approval" | "notification" | "document" | "settings" | "report" | "audit";
+  action?: "notification" | "document" | "settings" | "report" | "audit";
 };
 
 const defaultColumns: DemoModule["columns"] = [
@@ -102,10 +112,50 @@ const coreFields: DemoField[] = [
 
 const transactionLineItemsField: DemoField = {
   key: "lineItems",
-  label: "Line items (description, quantity, unit price and tax)",
+  label: "Line items (description, quantity and unit price)",
   type: "textarea",
   required: true,
 };
+
+const documentTaxRateField: DemoField = {
+  key: "taxRate",
+  label: "Document tax rate (%)",
+  type: "number",
+};
+
+const customerRecipientFields: DemoField[] = [
+  { key: "recipientLocation", label: "Customer location", required: true },
+  { key: "recipientContact", label: "Customer contact", required: true },
+  { key: "recipientEmail", label: "Customer email", type: "email", required: true },
+];
+
+const quotationAttentionFields: DemoField[] = [
+  { key: "attentionTitle", label: "Attention title", required: true },
+  { key: "recipientLocation", label: "Attention location", required: true },
+  { key: "recipientContact", label: "Attention contact", required: true },
+  { key: "recipientEmail", label: "Attention email", type: "email", required: true },
+];
+
+const REFERENCE_FORMAT_MODULES = [
+  ["projects", "Project"],
+  ["issues", "Issue"],
+  ["customers", "Customer"],
+  ["suppliers", "Supplier"],
+  ["quotations", "Quotation"],
+  ["customer-orders", "Customer purchase order"],
+  ["invoices", "Customer invoice"],
+  ["receipts", "Receipt"],
+  ["credit-notes", "Credit note"],
+  ["supplier-invoices", "Supplier invoice"],
+  ["lpos", "Supplier LPO"],
+  ["payment-vouchers", "Payment voucher"],
+  ["refunds", "Refund"],
+  ["deliveries", "Delivery note"],
+  ["documents", "Document"],
+  ["reports", "Report"],
+  ["notifications", "Notification"],
+  ["users", "User"],
+] as const;
 
 const projectSeeds = [
   {
@@ -337,10 +387,11 @@ export const DEMO_MODULES: DemoModule[] = [
       fields: [
         { key: "reference", label: "Customer ID", required: true },
         { key: "title", label: "Customer name", required: true },
-        { key: "counterparty", label: "Primary contact" },
+        { key: "counterparty", label: "Primary contact", required: true },
+        { key: "location", label: "Location", required: true },
         { key: "date", label: "Date added", type: "date" },
         { key: "status", label: "Status", type: "select", options: ["Active", "Inactive"] },
-        { key: "owner", label: "Email" },
+        { key: "owner", label: "Email", type: "email", required: true },
         { key: "taxNumber", label: "Tax registration number" },
         { key: "bankDetails", label: "Banking details (demo only)" },
         { key: "description", label: "Address and notes", type: "textarea" },
@@ -350,6 +401,7 @@ export const DEMO_MODULES: DemoModule[] = [
           reference: "CUS-0018",
           title: "Acacia Health Group",
           counterparty: "Miriam Atim",
+          location: "Kampala",
           date: "2025-03-08",
           status: "Active",
           owner: "miriam@acacia.ug",
@@ -359,6 +411,7 @@ export const DEMO_MODULES: DemoModule[] = [
           reference: "CUS-0012",
           title: "Lakeview Foods Ltd",
           counterparty: "Isaac Muwanga",
+          location: "Jinja",
           date: "2024-11-19",
           status: "Active",
           owner: "isaac@lakeview.ug",
@@ -368,6 +421,7 @@ export const DEMO_MODULES: DemoModule[] = [
           reference: "CUS-0007",
           title: "Eastland Microfinance",
           counterparty: "Sarah Naki",
+          location: "Entebbe",
           date: "2024-07-04",
           status: "Active",
           owner: "sarah@eastland.ug",
@@ -462,6 +516,7 @@ export const DEMO_MODULES: DemoModule[] = [
                 ? { ...field, type: "select" as const }
                 : field,
           ),
+        ...quotationAttentionFields,
         { key: "validityDate", label: "Valid until", type: "date", required: true },
         {
           key: "exchangeRate",
@@ -469,6 +524,7 @@ export const DEMO_MODULES: DemoModule[] = [
           type: "readonly",
         },
         transactionLineItemsField,
+        documentTaxRateField,
       ],
       seeds: withPrefix("QUO").map(({ dueDate, ...record }) => ({
         ...record,
@@ -485,7 +541,9 @@ export const DEMO_MODULES: DemoModule[] = [
       statuses: ["Open", "Partially invoiced", "Fully invoiced", "Closed"],
       fields: [
         ...coreFields,
+        ...customerRecipientFields,
         transactionLineItemsField,
+        documentTaxRateField,
         { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
         { key: "invoicedValue", label: "Invoiced value", type: "number" },
         { key: "remainingValue", label: "Remaining value", type: "number" },
@@ -510,12 +568,13 @@ export const DEMO_MODULES: DemoModule[] = [
                   ? { ...field, type: "select" as const }
                   : field,
           ),
+        ...customerRecipientFields,
         transactionLineItemsField,
         { key: "quotation", label: "Source quotation", type: "select" },
         { key: "customerOrder", label: "Customer purchase order", type: "select" },
         { key: "paymentTerms", label: "Payment terms" },
         { key: "discount", label: "Document discount", type: "number" },
-        { key: "taxRate", label: "Tax rate (%)", type: "number" },
+        documentTaxRateField,
         { key: "exchangeRate", label: "Exchange rate to UGX", type: "readonly" },
         { key: "taxInclusive", label: "Prices include tax", type: "checkbox" },
         { key: "paymentsAllocated", label: "Payments allocated", type: "number" },
@@ -582,7 +641,9 @@ export const DEMO_MODULES: DemoModule[] = [
         ...coreFields.filter(
           (field) => !["category", "severity", "dueDate", "amount", "status"].includes(field.key),
         ),
+        ...customerRecipientFields,
         transactionLineItemsField,
+        documentTaxRateField,
         {
           key: "paymentMethod",
           label: "Payment method",
@@ -627,7 +688,9 @@ export const DEMO_MODULES: DemoModule[] = [
         ...coreFields.map((field) =>
           field.key === "amount" ? { ...field, required: true } : field,
         ),
+        ...customerRecipientFields,
         transactionLineItemsField,
+        documentTaxRateField,
         { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
         { key: "originalInvoice", label: "Original invoice", required: true },
         { key: "reason", label: "Credit note reason", type: "textarea", required: true },
@@ -647,6 +710,7 @@ export const DEMO_MODULES: DemoModule[] = [
           field.key === "amount" || field.key === "dueDate" ? { ...field, required: true } : field,
         ),
         transactionLineItemsField,
+        documentTaxRateField,
         { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
         { key: "supplierInvoiceNumber", label: "Supplier invoice number", required: true },
         { key: "lpo", label: "Linked supplier LPO" },
@@ -691,6 +755,7 @@ export const DEMO_MODULES: DemoModule[] = [
           (field) => !["category", "amount", "owner", "severity"].includes(field.key),
         ),
         transactionLineItemsField,
+        documentTaxRateField,
         { key: "orderedQuantity", label: "Quantity ordered", type: "number" },
         { key: "receivedQuantity", label: "Quantity received", type: "number" },
         { key: "remainingQuantity", label: "Quantity remaining", type: "number" },
@@ -716,6 +781,7 @@ export const DEMO_MODULES: DemoModule[] = [
                 : field,
           ),
         transactionLineItemsField,
+        documentTaxRateField,
         { key: "recipient", label: "Payee / recipient", required: true },
         { key: "purpose", label: "Payment purpose", required: true },
         {
@@ -765,7 +831,9 @@ export const DEMO_MODULES: DemoModule[] = [
         ...coreFields.map((field) =>
           field.key === "amount" ? { ...field, required: true } : field,
         ),
+        ...customerRecipientFields,
         transactionLineItemsField,
+        documentTaxRateField,
         { key: "exchangeRate", label: "Exchange rate to UGX", type: "number" },
         { key: "sourceReceipt", label: "Original receipt / advance" },
         { key: "sourceInvoice", label: "Original invoice" },
@@ -785,7 +853,9 @@ export const DEMO_MODULES: DemoModule[] = [
         ...coreFields
           .filter((field) => !["category", "amount", "severity"].includes(field.key))
           .map((field) => (field.key === "owner" ? { ...field, type: "select" as const } : field)),
+        ...customerRecipientFields,
         transactionLineItemsField,
+        documentTaxRateField,
         {
           key: "direction",
           label: "Direction",
@@ -795,20 +865,6 @@ export const DEMO_MODULES: DemoModule[] = [
         },
         { key: "recipient", label: "Recipient / supplier" },
         { key: "proofOfReceipt", label: "Proof of receipt notes", type: "textarea" },
-      ],
-    },
-  ),
-  moduleConfig(
-    "approvals",
-    "Approvals",
-    "Review eligible documents and record approval, rejection or correction reasons.",
-    "APR",
-    {
-      action: "approval",
-      statuses: ["Awaiting review", "Approved", "Returned for correction", "Rejected"],
-      fields: [
-        ...coreFields,
-        { key: "reason", label: "Decision reason", type: "textarea", required: true },
       ],
     },
   ),
@@ -898,7 +954,7 @@ export const DEMO_MODULES: DemoModule[] = [
   moduleConfig(
     "notifications",
     "Notifications",
-    "In-app alerts for deadlines, issues, finance and approvals.",
+    "In-app alerts for deadlines, issues and finance.",
     "NTF",
     {
       action: "notification",
@@ -937,13 +993,13 @@ export const DEMO_MODULES: DemoModule[] = [
           description: "Long lead-time switch delivery needs review.",
         },
         {
-          title: "Payment voucher awaiting review",
-          category: "Approval",
+          title: "Payment voucher needs review",
+          category: "Finance",
           counterparty: "PV-2026-042",
           date: "2026-10-20",
           status: "Read",
           isRead: true,
-          description: "A project expense voucher is waiting for your decision.",
+          description: "A project expense voucher needs attention.",
         },
       ],
     },
@@ -979,6 +1035,11 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "responsibilities", label: "Responsibilities", type: "textarea" },
         { key: "permissions", label: "Access notes", type: "textarea" },
         {
+          key: "digitalSignature",
+          label: "Digital signature image (PNG only)",
+          type: "signature",
+        },
+        {
           key: "status",
           label: "Access status",
           type: "select",
@@ -994,8 +1055,8 @@ export const DEMO_MODULES: DemoModule[] = [
           counterparty: "miriam@pureflex.ug",
           category: "Executive Manager",
           department: "Management",
-          responsibilities: "Portfolio oversight, project approvals",
-          permissions: "Executive overview and approval review",
+          responsibilities: "Portfolio oversight and project delivery",
+          permissions: "Executive overview and project management",
           status: "Active",
           date: "2026-10-24",
         },
@@ -1006,7 +1067,7 @@ export const DEMO_MODULES: DemoModule[] = [
           category: "Finance",
           department: "Finance",
           responsibilities: "Billing, receipts and supplier payments",
-          permissions: "Finance registers and approval review",
+          permissions: "Finance registers and payment management",
           status: "Active",
           date: "2026-10-23",
         },
@@ -1071,7 +1132,6 @@ export const DEMO_MODULES: DemoModule[] = [
             "Localization",
             "Finance",
             "Numbering",
-            "Approvals",
             "Projects",
             "Notifications",
             "Security",
@@ -1088,6 +1148,48 @@ export const DEMO_MODULES: DemoModule[] = [
           title: "Company name",
           description: "Pureflex Systems Integration Ltd",
           owner: "Registered company display name",
+          status: "Active",
+        },
+        {
+          category: "Company profile",
+          title: "Location",
+          description: "",
+          owner: "Company location shown in document footers",
+          status: "Active",
+        },
+        {
+          category: "Company profile",
+          title: "Address",
+          description: "",
+          owner: "Registered or postal address shown in document footers",
+          status: "Active",
+        },
+        {
+          category: "Company profile",
+          title: "Phone numbers",
+          description: "",
+          owner: "Company contact numbers shown in document footers",
+          status: "Active",
+        },
+        {
+          category: "Company profile",
+          title: "Email",
+          description: "",
+          owner: "Company email shown in document footers",
+          status: "Active",
+        },
+        {
+          category: "Company profile",
+          title: "Website",
+          description: "",
+          owner: "Company website shown in document footers",
+          status: "Active",
+        },
+        {
+          category: "Company profile",
+          title: "TIN",
+          description: "",
+          owner: "Company tax identification number shown in document footers",
           status: "Active",
         },
         {
@@ -1153,27 +1255,13 @@ export const DEMO_MODULES: DemoModule[] = [
           owner: "Illustrative demo value only",
           status: "Active",
         },
-        {
+        ...REFERENCE_FORMAT_MODULES.map(([key, label]) => ({
           category: "Numbering",
-          title: "Project reference format",
-          description: "PRJ-YYYY-NNN",
-          owner: "Reference pattern shown in the demo",
+          title: `Reference format · ${key}`,
+          description: "{PREFIX}-{YYYY}-{SEQ}",
+          owner: `${label} reference template. Use {PREFIX}, {YYYY}, and {SEQ} (3-digit sequence).`,
           status: "Active",
-        },
-        {
-          category: "Numbering",
-          title: "Customer invoice format",
-          description: "INV-YYYY-NNN",
-          owner: "Reference pattern shown in the demo",
-          status: "Active",
-        },
-        {
-          category: "Approvals",
-          title: "Invoice review threshold",
-          description: "UGX 5,000,000",
-          owner: "Illustrative approval setting; does not enforce access",
-          status: "Active",
-        },
+        })),
         {
           category: "Projects",
           title: "Default project statuses",
@@ -1324,14 +1412,40 @@ function loadStoredState() {
     }
     const initialState = createInitialState();
     const storedState = parsed as Record<string, DemoRecord[]>;
-    const storedSettings = Array.isArray(storedState.settings) ? storedState.settings : [];
+    const storedModules = Object.fromEntries(
+      Object.entries(storedState).filter(([moduleKey]) => moduleKey !== "approvals"),
+    ) as Record<string, DemoRecord[]>;
+    const storedSettings = Array.isArray(storedState.settings)
+      ? storedState.settings.filter(
+          (setting) =>
+            ![
+              "Project reference format",
+              "Customer invoice format",
+              "Invoice review threshold",
+            ].includes(setting.title) && setting.category !== "Approvals",
+        )
+      : [];
     recordsByModule = {
       ...initialState,
-      ...storedState,
+      ...storedModules,
+      ...(Array.isArray(storedModules.notifications)
+        ? {
+            notifications: storedModules.notifications.filter(
+              (notification) => notification.category !== "Approval",
+            ),
+          }
+        : {}),
       settings: [
         ...storedSettings,
         ...(initialState.settings ?? []).filter(
-          (setting) => !storedSettings.some((stored) => stored.title === setting.title),
+          (setting) =>
+            !storedSettings.some((stored) => stored.title === setting.title) &&
+            ![
+              "Project reference format",
+              "Customer invoice format",
+              "Invoice review threshold",
+            ].includes(setting.title) &&
+            setting.category !== "Approvals",
         ),
       ],
     };
@@ -1384,7 +1498,12 @@ export function getProjectComments(projectId: string) {
   return projectCommentsById[projectId] ?? EMPTY_PROJECT_COMMENTS;
 }
 
-export function addProjectComment(projectId: string, body: string, taggedUser?: string) {
+export function addProjectComment(
+  projectId: string,
+  body: string,
+  taggedUser?: string,
+  recordLinks: ProjectCommentRecordLink[] = [],
+) {
   loadStoredState();
   loadProjectComments();
   const project = (recordsByModule.projects ?? []).find((record) => record.id === projectId);
@@ -1400,6 +1519,46 @@ export function addProjectComment(projectId: string, body: string, taggedUser?: 
   ) {
     throw new Error("Choose an active user to tag in the project comment.");
   }
+  const linkableModules = [
+    ["issues", "Issue"],
+    ["quotations", "Quotation"],
+    ["customer-orders", "Customer purchase order"],
+    ["invoices", "Customer invoice"],
+    ["receipts", "Receipt"],
+    ["supplier-invoices", "Supplier invoice"],
+    ["lpos", "Supplier LPO"],
+    ["payment-vouchers", "Payment voucher"],
+    ["credit-notes", "Credit note"],
+    ["refunds", "Refund"],
+    ["deliveries", "Delivery note"],
+    ["documents", "File"],
+  ] as const;
+  const links = [
+    ...new Map(recordLinks.map((link) => [`${link.moduleKey}:${link.recordId}`, link])).values(),
+  ];
+  const linkedRecords = links.map((link) => {
+    const module = linkableModules.find(([moduleKey]) => moduleKey === link.moduleKey);
+    if (!module) throw new Error("Choose a supported project-related record to tag.");
+    const relatedRecord = (recordsByModule[link.moduleKey] ?? []).find(
+      (record) => record.id === link.recordId && !record.archived,
+    );
+    if (!relatedRecord) throw new Error("A tagged project record is unavailable or archived.");
+    const isRelated =
+      relatedRecord.project === project.title ||
+      relatedRecord.project === project.reference ||
+      relatedRecord.counterparty === project.title ||
+      (link.moduleKey === "documents" &&
+        (relatedRecord.counterparty.includes(project.title) ||
+          relatedRecord.counterparty.includes(project.reference)));
+    if (!isRelated) throw new Error("Tagged records must be linked to this project.");
+    return {
+      moduleKey: link.moduleKey,
+      moduleLabel: module[1],
+      recordId: relatedRecord.id,
+      reference: relatedRecord.reference,
+      title: relatedRecord.title,
+    };
+  });
   const text = body.trim();
   if (!text) throw new Error("A project comment cannot be empty.");
   const comment: ProjectComment = {
@@ -1410,6 +1569,7 @@ export function addProjectComment(projectId: string, body: string, taggedUser?: 
     actor: "Miriam Atim",
     createdAt: new Date().toISOString(),
     ...(tagged ? { taggedUser: tagged } : {}),
+    ...(linkedRecords.length ? { linkedRecords } : {}),
   };
   projectCommentsById = {
     ...projectCommentsById,
@@ -1422,7 +1582,11 @@ export function addProjectComment(projectId: string, body: string, taggedUser?: 
     action: "Project comment added",
     reference: project.reference,
     title: project.title,
-    description: `${comment.stage}: ${comment.body}`,
+    description: `${comment.stage}: ${comment.body}${
+      linkedRecords.length
+        ? ` · Related: ${linkedRecords.map((record) => record.reference).join(", ")}`
+        : ""
+    }`,
     at: comment.createdAt,
   });
   persistAndNotify();
@@ -1524,11 +1688,64 @@ export function getExchangeRateToUGX(
   return Number.isFinite(rate) && rate > 0 ? rate : undefined;
 }
 
+export function isValidReferenceFormat(template: string) {
+  const tokens = template.match(/\{[^}]+\}/g) ?? [];
+  return (
+    tokens.filter((token) => token === "{PREFIX}").length === 1 &&
+    tokens.filter((token) => token === "{YYYY}").length === 1 &&
+    tokens.filter((token) => token === "{SEQ}").length === 1 &&
+    tokens.every((token) => ["{PREFIX}", "{YYYY}", "{SEQ}"].includes(token))
+  );
+}
+
+export function generateNextReference(
+  module: DemoModule,
+  records: DemoRecord[],
+  settings: DemoRecord[] = getDemoRecords("settings"),
+  year = new Date().getFullYear(),
+) {
+  const setting = settings.find(
+    (item) =>
+      item.title === `Reference format · ${module.key}` &&
+      item.status === "Active" &&
+      !item.archived,
+  );
+  const template = String(setting?.description || "{PREFIX}-{YYYY}-{SEQ}");
+  if (!isValidReferenceFormat(template)) {
+    throw new Error(
+      `The reference format for ${module.title} must contain {PREFIX}, {YYYY}, and {SEQ} exactly once.`,
+    );
+  }
+
+  const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = template
+    .split(/(\{PREFIX\}|\{YYYY\}|\{SEQ\})/g)
+    .map((part) =>
+      part === "{PREFIX}"
+        ? escapeRegex(module.referencePrefix)
+        : part === "{YYYY}"
+          ? escapeRegex(String(year))
+          : part === "{SEQ}"
+            ? "(\\d+)"
+            : escapeRegex(part),
+    )
+    .join("");
+  const matcher = new RegExp(`^${pattern}$`);
+  const sequence = records.reduce((next, record) => {
+    const match = record.reference.match(matcher);
+    return match ? Math.max(next, Number(match[1]) + 1) : next;
+  }, 1);
+  return template
+    .replace("{PREFIX}", module.referencePrefix)
+    .replace("{YYYY}", String(year))
+    .replace("{SEQ}", String(sequence).padStart(3, "0"));
+}
+
 export function calculateReceiptOutstandingBalance(
-  invoice: Pick<DemoRecord, "amount" | "outstandingBalance">,
+  invoice: Pick<DemoRecord, "amount"> & Partial<Pick<DemoRecord, "outstandingBalance">>,
   receiptTotal: number,
 ) {
-  return Number(invoice.amount || 0) + Number(invoice.outstandingBalance || 0) - receiptTotal;
+  return Number(invoice.amount || 0) + Number(invoice["outstandingBalance"] || 0) - receiptTotal;
 }
 
 export function saveDemoRecord(

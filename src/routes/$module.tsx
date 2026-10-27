@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import {
   Archive,
   ArrowLeft,
-  Check,
   Clock3,
   Copy,
   Eye,
@@ -38,7 +37,9 @@ import {
   addProjectComment,
   archiveDemoRecord,
   calculateReceiptOutstandingBalance,
+  generateNextReference,
   getDemoRecords,
+  isValidReferenceFormat,
   getProjectComments,
   saveDemoRecord,
   useProjectComments,
@@ -47,6 +48,7 @@ import {
   type DemoField,
   type DemoModule,
   type DemoRecord,
+  type ProjectCommentRecordLink,
   type ProjectUpdate,
 } from "@/lib/demo-store";
 import { formatDate, formatDateTime, formatMoney, todayEAT } from "@/lib/format";
@@ -91,6 +93,26 @@ const PAGE_DETAIL_MODULES = new Set([
   "deliveries",
 ]);
 const SETTINGS_RATE_MODULES = new Set(["quotations", "invoices", "lpos"]);
+const CUSTOMER_DOCUMENT_MODULES = new Set([
+  "quotations",
+  "customer-orders",
+  "invoices",
+  "receipts",
+  "credit-notes",
+  "refunds",
+  "deliveries",
+]);
+
+function customerRecipientValues(customer?: DemoRecord) {
+  const location = String(customer?.location || customer?.description || "")
+    .split("·")[0]
+    ?.trim();
+  return {
+    recipientLocation: location || "",
+    recipientContact: String(customer?.counterparty || ""),
+    recipientEmail: String(customer?.owner || ""),
+  };
+}
 
 function ModuleRoute() {
   const { module: moduleKey } = Route.useParams();
@@ -124,9 +146,6 @@ function ModulePage({ module }: { module: DemoModule }) {
   const [archiveTarget, setArchiveTarget] = useState<DemoRecord | null>(null);
   const [archiveMode, setArchiveMode] = useState<"archive" | "restore">("archive");
   const [archiveReason, setArchiveReason] = useState("");
-  const [decisionTarget, setDecisionTarget] = useState<DemoRecord | null>(null);
-  const [decisionStatus, setDecisionStatus] = useState("");
-  const [decisionReason, setDecisionReason] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
 
   const visibleRecords = records.filter((row) => row.archived === showArchived);
@@ -182,12 +201,11 @@ function ModulePage({ module }: { module: DemoModule }) {
       .join(" ");
   const transactionDocument =
     details && TRANSACTION_DOCUMENT_MODULES.has(module.key)
-      ? createTransactionDocument(
-          module.key,
-          details,
-          getDemoRecords("settings").find((setting) => setting.title === "Company name")
-            ?.description || "Pureflex Systems Integration Ltd",
-        )
+      ? createTransactionDocument(module.key, details, {
+          settings: getDemoRecords("settings"),
+          users: getDemoRecords("users"),
+          customers: getDemoRecords("customers"),
+        })
       : null;
 
   const startCreate = () => {
@@ -211,7 +229,7 @@ function ModulePage({ module }: { module: DemoModule }) {
     if (!file) return;
     const extension = file.name.split(".").pop()?.toUpperCase() ?? "FILE";
     saveDemoRecord(module.key, {
-      reference: nextReference(module, records),
+      reference: generateNextReference(module, records),
       title: file.name,
       category: file.type || extension,
       counterparty: "Local demo metadata only",
@@ -254,37 +272,7 @@ function ModulePage({ module }: { module: DemoModule }) {
                 )}
               </Button>
             )}
-            {module.action === "approval" ? (
-              row.status === "Awaiting review" ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={`Approve ${row.reference}`}
-                    onClick={() => openDecision(row, "Approved")}
-                  >
-                    <Check /> Approve
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Return ${row.reference}`}
-                    onClick={() => openDecision(row, "Returned for correction")}
-                  >
-                    Return
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={`View ${row.reference}`}
-                  onClick={() => openRecord(row)}
-                >
-                  <Eye />
-                </Button>
-              )
-            ) : module.action === "notification" ? (
+            {module.action === "notification" ? (
               <>
                 <Button
                   size="icon"
@@ -378,15 +366,9 @@ function ModulePage({ module }: { module: DemoModule }) {
     } satisfies Column<DemoRecord>,
   ];
 
-  function openDecision(row: DemoRecord, status: string) {
-    setDecisionTarget(row);
-    setDecisionStatus(status);
-    setDecisionReason("");
-  }
-
   function duplicateProject(row: DemoRecord) {
     saveDemoRecord(module.key, {
-      reference: nextReference(module, records),
+      reference: generateNextReference(module, records),
       title: `Copy of ${row.title}`,
       project: `Copy of ${row.title}`,
       counterparty: row.counterparty,
@@ -402,23 +384,6 @@ function ModulePage({ module }: { module: DemoModule }) {
     toast.success(
       "Project duplicated with a new reference. Linked records and history were not copied.",
     );
-  }
-
-  function decide() {
-    if (!decisionReason.trim()) {
-      toast.error("Enter a reason for this approval decision.");
-      return;
-    }
-    if (decisionTarget) {
-      saveDemoRecord(
-        module.key,
-        { status: decisionStatus },
-        decisionTarget.id,
-        decisionReason.trim(),
-      );
-      toast.success(`Record ${decisionStatus.toLowerCase()} in the local demo.`);
-    }
-    setDecisionTarget(null);
   }
 
   function changeRecordStatus(record: DemoRecord, status: string) {
@@ -610,32 +575,36 @@ function ModulePage({ module }: { module: DemoModule }) {
         </div>
       )}
 
-      <DataTable
-        rows={visibleRecords}
-        columns={columnsWithActions}
-        rowKey={(row) => row.id}
-        searchText={searchText}
-        searchPlaceholder={`Search ${module.title.toLowerCase()}…`}
-        filters={filters}
-        defaultSort={{
-          id:
-            module.action === "audit"
-              ? "date"
-              : module.key === "projects"
-                ? "dueDate"
-                : (module.columns[0]?.key ?? "reference"),
-          dir: module.action === "audit" ? "desc" : "asc",
-        }}
-        exportName={module.key}
-        viewKey={`demo:${module.key}`}
-        onRowClick={openRecord}
-        emptyTitle={showArchived ? "No archived records" : `No ${module.title.toLowerCase()} yet`}
-        emptyDescription={
-          showArchived
-            ? "Archived records will appear here."
-            : "Create a record to get started in this local demo workspace."
-        }
-      />
+      {module.key === "settings" && !showArchived ? (
+        <SettingsDashboard records={visibleRecords} />
+      ) : (
+        <DataTable
+          rows={visibleRecords}
+          columns={columnsWithActions}
+          rowKey={(row) => row.id}
+          searchText={searchText}
+          searchPlaceholder={`Search ${module.title.toLowerCase()}…`}
+          filters={filters}
+          defaultSort={{
+            id:
+              module.action === "audit"
+                ? "date"
+                : module.key === "projects"
+                  ? "dueDate"
+                  : (module.columns[0]?.key ?? "reference"),
+            dir: module.action === "audit" ? "desc" : "asc",
+          }}
+          exportName={module.key}
+          viewKey={`demo:${module.key}`}
+          onRowClick={openRecord}
+          emptyTitle={showArchived ? "No archived records" : `No ${module.title.toLowerCase()} yet`}
+          emptyDescription={
+            showArchived
+              ? "Archived records will appear here."
+              : "Create a record to get started in this local demo workspace."
+          }
+        />
+      )}
 
       <RecordFormDialog
         module={module}
@@ -673,7 +642,7 @@ function ModulePage({ module }: { module: DemoModule }) {
           </DialogHeader>
           {details && (
             <div className="space-y-5">
-              {module.action !== "approval" && module.statuses.length > 0 && !details.archived && (
+              {module.statuses.length > 0 && !details.archived && (
                 <RecordStatusControl
                   module={module}
                   record={details}
@@ -719,7 +688,7 @@ function ModulePage({ module }: { module: DemoModule }) {
             <Button variant="outline" onClick={() => setDetails(null)}>
               Close
             </Button>
-            {details && !details.archived && module.action !== "approval" && (
+            {details && !details.archived && (
               <Button
                 onClick={() => {
                   setEditing(details);
@@ -767,35 +736,6 @@ function ModulePage({ module }: { module: DemoModule }) {
             >
               {archiveMode === "archive" ? "Archive record" : "Restore record"}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={Boolean(decisionTarget)}
-        onOpenChange={(open) => !open && setDecisionTarget(null)}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{decisionStatus}</DialogTitle>
-            <DialogDescription>
-              {decisionTarget?.reference} · A reason is required and saved to the local record
-              history.
-            </DialogDescription>
-          </DialogHeader>
-          <label className="space-y-1.5 text-sm font-medium">
-            Decision reason <span className="text-primary">*</span>
-            <Textarea
-              value={decisionReason}
-              onChange={(event) => setDecisionReason(event.target.value)}
-              required
-            />
-          </label>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDecisionTarget(null)}>
-              Cancel
-            </Button>
-            <Button onClick={decide}>{decisionStatus}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -848,12 +788,11 @@ function RecordDetailPage({
 }) {
   const transactionDocument =
     record && TRANSACTION_DOCUMENT_MODULES.has(module.key)
-      ? createTransactionDocument(
-          module.key,
-          record,
-          getDemoRecords("settings").find((setting) => setting.title === "Company name")
-            ?.description || "Pureflex Systems Integration Ltd",
-        )
+      ? createTransactionDocument(module.key, record, {
+          settings: getDemoRecords("settings"),
+          users: getDemoRecords("users"),
+          customers: getDemoRecords("customers"),
+        })
       : null;
 
   return (
@@ -874,7 +813,7 @@ function RecordDetailPage({
           record ? (
             <>
               {module.statuses.length > 0 && <StatusBadge label={record.status} tone="neutral" />}
-              {!record.archived && module.action !== "approval" && module.statuses.length > 0 && (
+              {!record.archived && module.statuses.length > 0 && (
                 <RecordStatusControl
                   module={module}
                   record={record}
@@ -982,11 +921,20 @@ function ProjectDetailPage({
 }) {
   const [comment, setComment] = useState("");
   const [taggedUser, setTaggedUser] = useState("");
+  const [taggedRecordIds, setTaggedRecordIds] = useState<string[]>([]);
   const comments = useProjectComments(project?.id ?? "");
   const users = useDemoRecords("users").filter(
     (user) => !user.archived && user.status === "Active",
   );
   const linkedGroups = project ? projectLinkedGroups(project) : [];
+  const availableTaggedRecords = linkedGroups.flatMap((group) =>
+    group.records.map((record) => ({
+      ...record,
+      moduleKey: group.key,
+      moduleLabel: group.label,
+      tagId: `${group.key}:${record.id}`,
+    })),
+  );
   const projectFields = DEMO_MODULES.find((item) => item.key === "projects")?.fields ?? [];
   const projectUpdates = project ? readProjectUpdates(project) : [];
   const timeline = project
@@ -1012,9 +960,13 @@ function ProjectDetailPage({
 
   const submitComment = () => {
     if (!project || !comment.trim()) return;
-    addProjectComment(project.id, comment, taggedUser || undefined);
+    const recordLinks: ProjectCommentRecordLink[] = availableTaggedRecords
+      .filter((record) => taggedRecordIds.includes(record.tagId))
+      .map(({ moduleKey, id }) => ({ moduleKey, recordId: id }));
+    addProjectComment(project.id, comment, taggedUser || undefined, recordLinks);
     setComment("");
     setTaggedUser("");
+    setTaggedRecordIds([]);
     toast.success("Comment added to the project in this browser.");
   };
 
@@ -1175,90 +1127,285 @@ function ProjectDetailPage({
             </section>
           </div>
           <aside className="min-w-0 xl:sticky xl:top-20 xl:col-start-1 xl:row-start-1">
-            <section className="space-y-4 rounded-xl border border-primary/30 bg-primary-soft/40 p-5 sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+            <section className="overflow-hidden rounded-xl border bg-card shadow-card">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-5 py-4">
                 <div>
                   <h2 className="flex items-center gap-2 text-base font-semibold">
-                    <MessageCircle className="size-5 text-primary" />
+                    <span className="flex size-9 items-center justify-center rounded-lg bg-primary-soft text-primary">
+                      <MessageCircle className="size-5" />
+                    </span>
                     Project discussion
                   </h2>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Share updates at any stage. Comments are tagged with the current project status.
+                    Updates and linked records for this project.
                   </p>
                 </div>
-                <StatusBadge label={project.status} tone="neutral" />
-              </div>
-              <ol className="max-h-[min(55vh,36rem)] space-y-3 overflow-y-auto">
-                {comments.map((item) => (
-                  <li key={item.id} className="rounded-lg border bg-card p-3">
-                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium">{item.actor}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {item.stage} · {formatDateTime(item.createdAt)}
-                      </span>
-                    </div>
-                    {item.taggedUser && (
-                      <div className="mb-2">
-                        <span
-                          aria-label={`To ${item.taggedUser}`}
-                          className="inline-flex items-center rounded-full border border-primary/40 bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground shadow-sm"
-                        >
-                          To {item.taggedUser}
-                        </span>
-                      </div>
-                    )}
-                    <p className="whitespace-pre-wrap text-sm">{item.body}</p>
-                  </li>
-                ))}
-                {!comments.length && (
-                  <li className="rounded-lg border border-dashed bg-card/70 px-3 py-4 text-center text-sm text-muted-foreground">
-                    No updates yet. Add the first project comment below.
-                  </li>
-                )}
-              </ol>
-              {!project.archived && (
-                <div className="space-y-2">
-                  <Textarea
-                    autoFocus={focusComment}
-                    aria-label="Project comment"
-                    placeholder="Write a project update or comment…"
-                    value={comment}
-                    onChange={(event) => setComment(event.target.value)}
-                    onKeyDown={(event) => {
-                      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                        event.preventDefault();
-                        submitComment();
-                      }
-                    }}
-                  />
-                  <label className="block space-y-1.5 text-sm font-medium">
-                    Tag a user (optional)
-                    <select
-                      aria-label="Tag a user"
-                      value={taggedUser}
-                      onChange={(event) => setTaggedUser(event.target.value)}
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    >
-                      <option value="">No user tagged</option>
-                      {users.map((user) => (
-                        <option key={user.id} value={user.title}>
-                          {user.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">Tip: Ctrl + Enter to post</span>
-                    <Button onClick={submitComment} disabled={!comment.trim()}>
-                      <MessageCircle /> Add comment
-                    </Button>
-                  </div>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                    {comments.length} {comments.length === 1 ? "update" : "updates"}
+                  </span>
+                  <StatusBadge label={project.status} tone="neutral" />
                 </div>
-              )}
+              </div>
+              <div className="space-y-4 p-5">
+                <ol className="max-h-[min(48vh,34rem)] space-y-3 overflow-y-auto pr-1">
+                  {comments.map((item) => (
+                    <li key={item.id} className="rounded-lg border bg-background p-4">
+                      <div className="flex items-start gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground">
+                          {item.actor
+                            .split(/\s+/)
+                            .map((part) => part[0])
+                            .slice(0, 2)
+                            .join("")
+                            .toUpperCase()}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <span className="text-sm font-semibold">{item.actor}</span>
+                            <time
+                              className="text-xs text-muted-foreground"
+                              dateTime={item.createdAt}
+                            >
+                              {formatDateTime(item.createdAt)}
+                            </time>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <span className="text-xs text-muted-foreground">At {item.stage}</span>
+                            {item.taggedUser && (
+                              <span className="inline-flex items-center rounded-full bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
+                                To {item.taggedUser}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed">
+                            {item.body}
+                          </p>
+                          {!!item.linkedRecords?.length && (
+                            <div className="mt-3 border-t pt-2.5">
+                              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                Related records
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                {item.linkedRecords.map((record) => (
+                                  <button
+                                    key={`${record.moduleKey}:${record.recordId}`}
+                                    type="button"
+                                    className="inline-flex max-w-full items-center rounded-md border bg-card px-2.5 py-1.5 text-left text-xs transition-colors hover:border-primary/50 hover:bg-primary-soft/50 hover:text-primary"
+                                    onClick={() => onOpenLinked(record.moduleKey, record.recordId)}
+                                  >
+                                    <span className="truncate">
+                                      <span className="font-medium">{record.moduleLabel}</span>
+                                      <span className="text-muted-foreground">
+                                        {" "}
+                                        · {record.reference} · {record.title}
+                                      </span>
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                  {!comments.length && (
+                    <li className="rounded-lg border border-dashed px-4 py-8 text-center">
+                      <MessageCircle className="mx-auto size-7 text-muted-foreground/60" />
+                      <p className="mt-2 text-sm font-medium">No discussion yet</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Start a project update or share a related record.
+                      </p>
+                    </li>
+                  )}
+                </ol>
+                {!project.archived && (
+                  <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
+                    <div>
+                      <h3 className="text-sm font-semibold">Add an update</h3>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Mention a teammate or attach related project records.
+                      </p>
+                    </div>
+                    <Textarea
+                      autoFocus={focusComment}
+                      aria-label="Project comment"
+                      placeholder="Share a project update…"
+                      value={comment}
+                      onChange={(event) => setComment(event.target.value)}
+                      onKeyDown={(event) => {
+                        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                          event.preventDefault();
+                          submitComment();
+                        }
+                      }}
+                    />
+                    <label className="block max-w-sm space-y-1.5 text-xs font-semibold">
+                      Tag a teammate
+                      <select
+                        aria-label="Tag a user"
+                        value={taggedUser}
+                        onChange={(event) => setTaggedUser(event.target.value)}
+                        className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-normal"
+                      >
+                        <option value="">No teammate tagged</option>
+                        {users.map((user) => (
+                          <option key={user.id} value={user.title}>
+                            {user.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {availableTaggedRecords.length > 0 && (
+                      <fieldset className="space-y-1.5">
+                        <legend className="text-xs font-semibold">Select related records</legend>
+                        <div className="grid max-h-40 gap-1 overflow-y-auto rounded-md border bg-background p-2 sm:grid-cols-2">
+                          {availableTaggedRecords.map((record) => (
+                            <label
+                              key={record.tagId}
+                              className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-2 text-xs transition-colors hover:bg-muted/50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={taggedRecordIds.includes(record.tagId)}
+                                onChange={(event) =>
+                                  setTaggedRecordIds((current) =>
+                                    event.target.checked
+                                      ? [...current, record.tagId]
+                                      : current.filter((id) => id !== record.tagId),
+                                  )
+                                }
+                                className="mt-0.5 size-4 accent-primary"
+                              />
+                              <span className="min-w-0">
+                                <span className="block font-medium">{record.moduleLabel}</span>
+                                <span className="mt-0.5 block break-words text-muted-foreground">
+                                  {record.reference} · {record.title}
+                                </span>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+                      <span className="text-xs text-muted-foreground">
+                        Tip: Ctrl + Enter to post
+                      </span>
+                      <Button onClick={submitComment} disabled={!comment.trim()}>
+                        <MessageCircle /> Post update
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </section>
           </aside>
         </div>
       )}
+    </div>
+  );
+}
+
+const SETTING_GROUPS = [
+  {
+    title: "Company profile",
+    description: "Business identity and contact information printed on company documents.",
+    categories: ["Company profile"],
+  },
+  {
+    title: "Finance & localization",
+    description: "Currencies, exchange rates, tax defaults and regional display preferences.",
+    categories: ["Finance", "Localization"],
+  },
+  {
+    title: "Document numbering",
+    description: "Reference formats used when creating records across the system.",
+    categories: ["Numbering"],
+  },
+  {
+    title: "Workflow & operations",
+    description: "Project, notification, and security defaults.",
+    categories: ["Projects", "Notifications", "Security"],
+  },
+];
+
+function SettingsDashboard({ records }: { records: DemoRecord[] }) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setDrafts(Object.fromEntries(records.map((record) => [record.id, record.description])));
+  }, [records]);
+
+  const saveGroup = (groupRecords: DemoRecord[]) => {
+    const invalidFormat = groupRecords.find(
+      (record) =>
+        record.title.startsWith("Reference format · ") &&
+        !isValidReferenceFormat(drafts[record.id] ?? record.description),
+    );
+    if (invalidFormat) {
+      toast.error(
+        `${invalidFormat.title.replace("Reference format · ", "")} format must contain {PREFIX}, {YYYY}, and {SEQ} exactly once.`,
+      );
+      return;
+    }
+    groupRecords.forEach((record) => {
+      if (drafts[record.id] !== record.description) {
+        saveDemoRecord("settings", { description: drafts[record.id] ?? "" }, record.id);
+      }
+    });
+    toast.success("Settings saved in this browser.");
+  };
+
+  return (
+    <div className="space-y-5">
+      {SETTING_GROUPS.map((group) => {
+        const groupRecords = records.filter((record) => group.categories.includes(record.category));
+        if (!groupRecords.length) return null;
+        const hasChanges = groupRecords.some((record) => drafts[record.id] !== record.description);
+        return (
+          <section key={group.title} className="rounded-xl border bg-card p-5 shadow-card">
+            <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold">{group.title}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{group.description}</p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={!hasChanges}
+                onClick={() => saveGroup(groupRecords)}
+              >
+                Save changes
+              </Button>
+            </div>
+            <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+              {groupRecords.map((record) => {
+                const label = record.title.startsWith("Reference format · ")
+                  ? record.title.replace("Reference format · ", "").replaceAll("-", " ")
+                  : record.title;
+                return (
+                  <label key={record.id} className="min-w-0 space-y-1.5 text-sm font-medium">
+                    <span className="block capitalize">{label}</span>
+                    <Input
+                      value={drafts[record.id] ?? ""}
+                      onChange={(event) =>
+                        setDrafts((current) => ({ ...current, [record.id]: event.target.value }))
+                      }
+                    />
+                    {record.owner && (
+                      <span className="block text-xs font-normal text-muted-foreground">
+                        {record.owner}
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -1280,6 +1427,7 @@ function RecordFormDialog({
 }) {
   const open = creating || Boolean(record);
   const projects = useDemoRecords("projects").filter((project) => !project.archived);
+  const customers = useDemoRecords("customers").filter((customer) => !customer.archived);
   const invoiceRecords = useDemoRecords("invoices");
   const invoices = useMemo(
     () => invoiceRecords.filter((invoice) => !invoice.archived),
@@ -1306,10 +1454,17 @@ function RecordFormDialog({
     "refunds",
   ]);
   const selectedProject = String(values.project ?? "");
-  const selectedInvoice = String(values.invoiceAllocation ?? "");
+  const selectedCustomer = String(values.counterparty ?? "");
+  const selectedInvoice = String(values["invoiceAllocation"] ?? "");
   const availableProjects = projects.filter(
     (project) => module.key !== "projects" || project.id !== record?.id,
   );
+  const customerOptions = [
+    ...customers.map((customer) => customer.title),
+    ...(selectedCustomer && !customers.some((customer) => customer.title === selectedCustomer)
+      ? [selectedCustomer]
+      : []),
+  ];
   const projectOptions = [
     ...availableProjects.map((project) => project.title),
     ...(selectedProject && !availableProjects.some((project) => project.title === selectedProject)
@@ -1407,9 +1562,10 @@ function RecordFormDialog({
             : {}),
         }
       : {
-          reference: nextReference(module, records),
+          reference: generateNextReference(module, records, settings),
           date: todayEAT(),
           currency: "UGX",
+          taxRate: 0,
           status:
             module.key === "receipts"
               ? ""
@@ -1424,6 +1580,23 @@ function RecordFormDialog({
         exchangeRate: getExchangeRateToUGX(String(initial.currency || "UGX"), settings) ?? "",
       };
     }
+    if (module.key === "customers") {
+      initial = {
+        ...initial,
+        location:
+          initial.location || customerRecipientValues(record ?? undefined).recipientLocation,
+      };
+    }
+    if (CUSTOMER_DOCUMENT_MODULES.has(module.key)) {
+      const customer = customers.find((item) => item.title === initial.counterparty);
+      const profile = customerRecipientValues(customer);
+      initial = {
+        ...initial,
+        recipientLocation: initial.recipientLocation || profile.recipientLocation,
+        recipientContact: initial.recipientContact || profile.recipientContact,
+        recipientEmail: initial.recipientEmail || profile.recipientEmail,
+      };
+    }
     if (module.key === "projects") {
       initial = {
         ...initial,
@@ -1431,8 +1604,15 @@ function RecordFormDialog({
       };
     }
     if (record && module.fields.some((field) => field.key === "lineItems")) {
-      const existingLineItems = String(record.lineItems ?? "").trim();
+      const existingLineItems = String(record["lineItems"] ?? "").trim();
       const parsedRows = readEditableLineItems(existingLineItems);
+      initial = {
+        ...initial,
+        taxRate:
+          record["taxRate"] !== undefined && record["taxRate"] !== ""
+            ? Number(record["taxRate"])
+            : inferLegacyDocumentTaxRate(existingLineItems),
+      };
       const hasPricedItems = parsedRows.some(
         (item) => item.description.trim() && item.unitPrice.trim() !== "",
       );
@@ -1450,37 +1630,75 @@ function RecordFormDialog({
               description: legacyDescriptions.join(", ") || record.title || "Transaction item",
               quantity: "1",
               unitPrice: Number(record.amount) > 0 ? String(record.amount) : "",
-              taxRate: "0",
             },
           ]),
         };
+      } else {
+        initial = { ...initial, lineItems: JSON.stringify(parsedRows) };
       }
     }
-    if (module.key === "invoices" && initial.lineItems) {
+    if (module.key === "invoices" && initial["lineItems"]) {
       initial = {
         ...initial,
         outstandingBalance:
-          lineItemsTotal(readEditableLineItems(String(initial.lineItems))) -
-          Number(initial.amount || 0),
+          lineItemsTotal(
+            readEditableLineItems(String(initial["lineItems"])),
+            Number(initial["taxRate"] || 0),
+          ) - Number(initial.amount || 0),
       };
     }
-    if (module.key === "receipts" && initial.lineItems) {
+    if (module.key === "receipts" && initial["lineItems"]) {
       initial = {
         ...initial,
-        amount: lineItemsTotal(readEditableLineItems(String(initial.lineItems))),
+        amount: lineItemsTotal(
+          readEditableLineItems(String(initial["lineItems"])),
+          Number(initial["taxRate"] || 0),
+        ),
         outstandingBalance: receiptOutstandingBalance(
-          String(initial.invoiceAllocation ?? ""),
-          lineItemsTotal(readEditableLineItems(String(initial.lineItems))),
+          String(initial["invoiceAllocation"] ?? ""),
+          lineItemsTotal(
+            readEditableLineItems(String(initial["lineItems"])),
+            Number(initial["taxRate"] || 0),
+          ),
           invoices,
         ),
       };
     }
     setValues(initial);
     setFormError("");
-  }, [open, record, module, records, settings, invoices]);
+  }, [open, record, module, records, settings, invoices, customers]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (
+      module.key === "settings" &&
+      String(values.title ?? "").startsWith("Reference format · ") &&
+      !isValidReferenceFormat(String(values.description ?? ""))
+    ) {
+      setFormError("Reference formats must contain {PREFIX}, {YYYY}, and {SEQ} exactly once.");
+      return;
+    }
+    if (module.fields.some((field) => field.key === "taxRate")) {
+      const taxRate = Number(values["taxRate"] || 0);
+      if (!Number.isFinite(taxRate) || taxRate < 0) {
+        setFormError("Document tax rate must be a valid non-negative percentage.");
+        return;
+      }
+    }
+    if (
+      module.key === "customers" &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values.owner ?? "").trim())
+    ) {
+      setFormError("Enter a valid customer email address.");
+      return;
+    }
+    if (
+      CUSTOMER_DOCUMENT_MODULES.has(module.key) &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values.recipientEmail ?? "").trim())
+    ) {
+      setFormError("Enter a valid customer email address.");
+      return;
+    }
     const documentCurrency = String(values.currency || "UGX");
     const settingsRate = SETTINGS_RATE_MODULES.has(module.key)
       ? getExchangeRateToUGX(documentCurrency, settings)
@@ -1492,13 +1710,9 @@ function RecordFormDialog({
       return;
     }
     if (module.fields.some((field) => field.key === "lineItems")) {
-      const items = readEditableLineItems(String(values.lineItems ?? ""));
+      const items = readEditableLineItems(String(values["lineItems"] ?? ""));
       const enteredItems = items.filter(
-        (item) =>
-          item.description.trim() ||
-          item.quantity !== "1" ||
-          item.unitPrice !== "" ||
-          item.taxRate !== "0",
+        (item) => item.description.trim() || item.quantity !== "1" || item.unitPrice !== "",
       );
       if (
         !enteredItems.length ||
@@ -1508,8 +1722,7 @@ function RecordFormDialog({
             !item.quantity ||
             !item.unitPrice ||
             Number(item.quantity) <= 0 ||
-            Number(item.unitPrice) < 0 ||
-            Number(item.taxRate || 0) < 0,
+            Number(item.unitPrice) < 0,
         )
       ) {
         setFormError(
@@ -1634,24 +1847,40 @@ function RecordFormDialog({
     const hasLineItems = module.fields.some((field) => field.key === "lineItems");
     const total =
       hasLineItems && module.key !== "invoices"
-        ? lineItemsTotal(readEditableLineItems(String(values.lineItems ?? "")))
+        ? lineItemsTotal(
+            readEditableLineItems(String(values["lineItems"] ?? "")),
+            Number(values["taxRate"] || 0),
+          )
         : Number(values.amount || 0);
     onSave({
       ...values,
       ...(module.key === "receipts" ? { status: "" } : {}),
       ...(hasLineItems ? { amount: total } : {}),
+      ...(hasLineItems
+        ? {
+            lineItems: JSON.stringify(
+              readEditableLineItems(String(values["lineItems"] ?? "")).map((item) => ({
+                description: item.description,
+                quantity: item.quantity,
+                unitPrice: item.unitPrice,
+              })),
+            ),
+          }
+        : {}),
       ...(SETTINGS_RATE_MODULES.has(module.key) ? { exchangeRate: settingsRate } : {}),
       ...(module.key === "invoices"
         ? {
             outstandingBalance:
-              lineItemsTotal(readEditableLineItems(String(values.lineItems ?? ""))) -
-              Number(values.amount || 0),
+              lineItemsTotal(
+                readEditableLineItems(String(values["lineItems"] ?? "")),
+                Number(values["taxRate"] || 0),
+              ) - Number(values.amount || 0),
           }
         : {}),
       ...(module.key === "receipts"
         ? {
             outstandingBalance: receiptOutstandingBalance(
-              String(values.invoiceAllocation ?? ""),
+              String(values["invoiceAllocation"] ?? ""),
               total,
               invoices,
             ),
@@ -1702,8 +1931,9 @@ function RecordFormDialog({
                 ) : field.key === "lineItems" ? (
                   <LineItemsField
                     key={field.key}
-                    value={String(values.lineItems ?? "")}
+                    value={String(values["lineItems"] ?? "")}
                     currency={String(values.currency ?? "UGX")}
+                    taxRate={Number(values["taxRate"] || 0)}
                     onChange={(lineItems, total) =>
                       setValues((previous) => ({
                         ...previous,
@@ -1712,7 +1942,7 @@ function RecordFormDialog({
                         ...(module.key === "receipts"
                           ? {
                               outstandingBalance: receiptOutstandingBalance(
-                                String(previous.invoiceAllocation ?? ""),
+                                String(previous["invoiceAllocation"] ?? ""),
                                 total,
                                 invoices,
                               ),
@@ -1730,27 +1960,55 @@ function RecordFormDialog({
                   <FieldControl
                     key={field.key}
                     field={
-                      field.key === "project"
-                        ? {
-                            ...field,
-                            type: "select",
-                            label: "Related project (optional)",
-                          }
-                        : field
+                      field.key === "counterparty" && CUSTOMER_DOCUMENT_MODULES.has(module.key)
+                        ? { ...field, type: "select", label: "Customer" }
+                        : field.key === "project"
+                          ? {
+                              ...field,
+                              type: "select",
+                              label: "Related project (optional)",
+                            }
+                          : field
                     }
                     value={values[field.key]}
                     options={
                       field.key === "status"
                         ? module.statuses
+                        : field.key === "counterparty" && CUSTOMER_DOCUMENT_MODULES.has(module.key)
+                          ? customerOptions
+                          : field.key === "project"
+                            ? projectOptions
+                            : ["projects", "invoices"].includes(module.key) &&
+                                field.key === "quotation"
+                              ? quotationOptions
+                              : module.key === "invoices" && field.key === "customerOrder"
+                                ? customerOrderOptions
+                                : module.key === "receipts" && field.key === "invoiceAllocation"
+                                  ? invoiceOptions
+                                  : [
+                                        "projects",
+                                        "quotations",
+                                        "invoices",
+                                        "payment-vouchers",
+                                        "deliveries",
+                                      ].includes(module.key) && field.key === "owner"
+                                    ? responsibleUsers
+                                    : field.options
+                    }
+                    optionLabels={
+                      field.key === "counterparty" && CUSTOMER_DOCUMENT_MODULES.has(module.key)
+                        ? Object.fromEntries(
+                            customers.map((customer) => [customer.title, customer.title]),
+                          )
                         : field.key === "project"
-                          ? projectOptions
+                          ? projectOptionLabels
                           : ["projects", "invoices"].includes(module.key) &&
                               field.key === "quotation"
-                            ? quotationOptions
+                            ? quotationOptionLabels
                             : module.key === "invoices" && field.key === "customerOrder"
-                              ? customerOrderOptions
+                              ? customerOrderOptionLabels
                               : module.key === "receipts" && field.key === "invoiceAllocation"
-                                ? invoiceOptions
+                                ? invoiceOptionLabels
                                 : [
                                       "projects",
                                       "quotations",
@@ -1758,31 +2016,37 @@ function RecordFormDialog({
                                       "payment-vouchers",
                                       "deliveries",
                                     ].includes(module.key) && field.key === "owner"
-                                  ? responsibleUsers
-                                  : field.options
-                    }
-                    optionLabels={
-                      field.key === "project"
-                        ? projectOptionLabels
-                        : ["projects", "invoices"].includes(module.key) && field.key === "quotation"
-                          ? quotationOptionLabels
-                          : module.key === "invoices" && field.key === "customerOrder"
-                            ? customerOrderOptionLabels
-                            : module.key === "receipts" && field.key === "invoiceAllocation"
-                              ? invoiceOptionLabels
-                              : [
-                                    "projects",
-                                    "quotations",
-                                    "invoices",
-                                    "payment-vouchers",
-                                    "deliveries",
-                                  ].includes(module.key) && field.key === "owner"
-                                ? responsibleUserOptionLabels
-                                : undefined
+                                  ? responsibleUserOptionLabels
+                                  : undefined
                     }
                     disabled={field.key === "reference" && creating}
+                    onError={setFormError}
                     onChange={(value) =>
                       setValues((previous) => {
+                        if (field.key === "taxRate") {
+                          const taxRate = Number(value || 0);
+                          const total = lineItemsTotal(
+                            readEditableLineItems(String(previous["lineItems"] ?? "")),
+                            taxRate,
+                          );
+                          return {
+                            ...previous,
+                            taxRate: value,
+                            ...(module.key === "invoices" ? {} : { amount: total }),
+                            ...(module.key === "invoices"
+                              ? { outstandingBalance: total - Number(previous.amount || 0) }
+                              : {}),
+                            ...(module.key === "receipts"
+                              ? {
+                                  outstandingBalance: receiptOutstandingBalance(
+                                    String(previous["invoiceAllocation"] ?? ""),
+                                    total,
+                                    invoices,
+                                  ),
+                                }
+                              : {}),
+                          };
+                        }
                         if (field.key === "currency" && SETTINGS_RATE_MODULES.has(module.key)) {
                           return {
                             ...previous,
@@ -1792,14 +2056,34 @@ function RecordFormDialog({
                         }
                         if (field.key === "project") {
                           const selected = projects.find((project) => project.title === value);
+                          const customer = customers.find(
+                            (item) => item.title === selected?.counterparty,
+                          );
                           return {
                             ...previous,
                             project: value,
+                            ...(selected && CUSTOMER_DOCUMENT_MODULES.has(module.key)
+                              ? customerRecipientValues(customer)
+                              : {}),
                             ...(module.key === "receipts"
                               ? { invoiceAllocation: "", outstandingBalance: "" }
                               : {}),
                             ...(selected && customerProjectModules.has(module.key)
                               ? { counterparty: selected.counterparty }
+                              : {}),
+                          };
+                        }
+                        if (
+                          field.key === "counterparty" &&
+                          CUSTOMER_DOCUMENT_MODULES.has(module.key)
+                        ) {
+                          const customer = customers.find((item) => item.title === value);
+                          return {
+                            ...previous,
+                            counterparty: value,
+                            ...customerRecipientValues(customer),
+                            ...(module.key === "receipts"
+                              ? { invoiceAllocation: "", outstandingBalance: "" }
                               : {}),
                           };
                         }
@@ -1820,14 +2104,21 @@ function RecordFormDialog({
                               ? {
                                   project: invoice.project,
                                   counterparty: invoice.counterparty,
+                                  ...customerRecipientValues(
+                                    customers.find(
+                                      (customer) => customer.title === invoice.counterparty,
+                                    ),
+                                  ),
                                   currency: invoice.currency,
                                   amount: lineItemsTotal(
-                                    readEditableLineItems(String(previous.lineItems ?? "")),
+                                    readEditableLineItems(String(previous["lineItems"] ?? "")),
+                                    Number(previous["taxRate"] || 0),
                                   ),
                                   outstandingBalance: receiptOutstandingBalance(
-                                    value,
+                                    String(value),
                                     lineItemsTotal(
-                                      readEditableLineItems(String(previous.lineItems ?? "")),
+                                      readEditableLineItems(String(previous["lineItems"] ?? "")),
+                                      Number(previous["taxRate"] || 0),
                                     ),
                                     invoices,
                                   ),
@@ -1841,16 +2132,22 @@ function RecordFormDialog({
                           );
                           if (!quotation) return { ...previous, quotation: value };
                           const lineItems =
-                            String(quotation.lineItems ?? "").trim() ||
+                            String(quotation["lineItems"] ?? "").trim() ||
                             JSON.stringify([
                               {
                                 description: quotation.title,
                                 quantity: "1",
                                 unitPrice: String(quotation.amount || 0),
-                                taxRate: "0",
                               },
                             ]);
-                          const amount = lineItemsTotal(readEditableLineItems(lineItems));
+                          const taxRate = Number(quotation["taxRate"] || 0);
+                          const normalizedLineItems = JSON.stringify(
+                            readEditableLineItems(lineItems),
+                          );
+                          const amount = lineItemsTotal(
+                            readEditableLineItems(normalizedLineItems),
+                            taxRate,
+                          );
                           return {
                             ...previous,
                             quotation: value,
@@ -1859,10 +2156,11 @@ function RecordFormDialog({
                             counterparty: quotation.counterparty,
                             currency: quotation.currency,
                             exchangeRate: getExchangeRateToUGX(quotation.currency, settings) ?? "",
-                            lineItems,
+                            lineItems: normalizedLineItems,
+                            taxRate,
                             amount,
                             outstandingBalance:
-                              lineItemsTotal(readEditableLineItems(lineItems)) -
+                              lineItemsTotal(readEditableLineItems(normalizedLineItems), taxRate) -
                               Number(amount || 0),
                           };
                         }
@@ -1871,13 +2169,22 @@ function RecordFormDialog({
                             (candidate) => candidate.reference === value,
                           );
                           if (!quotation) return { ...previous, quotation: value };
-                          const lineItems = String(quotation.lineItems ?? "").trim();
+                          const lineItems = String(quotation["lineItems"] ?? "").trim();
                           const quotedTotal = lineItems
-                            ? lineItemsTotal(readEditableLineItems(lineItems))
+                            ? lineItemsTotal(
+                                readEditableLineItems(lineItems),
+                                Number(quotation["taxRate"] || 0),
+                              )
                             : Number(quotation.amount || 0);
                           return {
                             ...previous,
                             quotation: value,
+                            counterparty: quotation.counterparty,
+                            ...customerRecipientValues(
+                              customers.find(
+                                (customer) => customer.title === quotation.counterparty,
+                              ),
+                            ),
                             amount: quotedTotal,
                             currency: quotation.currency || previous.currency || "UGX",
                           };
@@ -1888,7 +2195,8 @@ function RecordFormDialog({
                             amount: value,
                             outstandingBalance:
                               lineItemsTotal(
-                                readEditableLineItems(String(previous.lineItems ?? "")),
+                                readEditableLineItems(String(previous["lineItems"] ?? "")),
+                                Number(previous["taxRate"] || 0),
                               ) - Number(value || 0),
                           };
                         }
@@ -2054,11 +2362,10 @@ type EditableLineItem = {
   description: string;
   quantity: string;
   unitPrice: string;
-  taxRate: string;
 };
 
 function readEditableLineItems(value: string): EditableLineItem[] {
-  if (!value.trim()) return [{ description: "", quantity: "1", unitPrice: "", taxRate: "0" }];
+  if (!value.trim()) return [{ description: "", quantity: "1", unitPrice: "" }];
   try {
     const parsed: unknown = JSON.parse(value);
     if (Array.isArray(parsed)) {
@@ -2067,10 +2374,9 @@ function readEditableLineItems(value: string): EditableLineItem[] {
         const line = entry as Record<string, unknown>;
         return [
           {
-            description: String(line.description ?? ""),
-            quantity: String(line.quantity ?? "1"),
-            unitPrice: String(line.unitPrice ?? ""),
-            taxRate: String(line.taxRate ?? line.tax ?? "0"),
+            description: String(line["description"] ?? ""),
+            quantity: String(line["quantity"] ?? "1"),
+            unitPrice: String(line["unitPrice"] ?? ""),
           },
         ];
       });
@@ -2084,28 +2390,53 @@ function readEditableLineItems(value: string): EditableLineItem[] {
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [description, quantity = "1", unitPrice = "", taxRate = "0"] = line
+      const [description, quantity = "1", unitPrice = ""] = line
         .split("|")
         .map((part) => part.trim());
-      return { description, quantity, unitPrice, taxRate };
+      return { description: description ?? line, quantity, unitPrice };
     });
 }
 
-function lineItemsTotal(rows: EditableLineItem[]) {
+function lineItemsSubtotal(rows: EditableLineItem[]) {
   return rows.reduce((sum, row) => {
     const quantity = Number(row.quantity);
     const unitPrice = Number(row.unitPrice);
-    const taxRate = Number(row.taxRate || 0);
-    if (
-      !row.description.trim() ||
-      !Number.isFinite(quantity) ||
-      !Number.isFinite(unitPrice) ||
-      !Number.isFinite(taxRate)
-    ) {
+    if (!row.description.trim() || !Number.isFinite(quantity) || !Number.isFinite(unitPrice)) {
       return sum;
     }
-    return sum + quantity * unitPrice * (1 + taxRate / 100);
+    return sum + quantity * unitPrice;
   }, 0);
+}
+
+function lineItemsTotal(rows: EditableLineItem[], taxRate = 0) {
+  return lineItemsSubtotal(rows) * (1 + taxRate / 100);
+}
+
+function inferLegacyDocumentTaxRate(value: string) {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) {
+      const totals = parsed.reduce(
+        (result, item) => {
+          if (!item || typeof item !== "object") return result;
+          const line = item as Record<string, unknown>;
+          const subtotal =
+            Number(line["quantity"] ?? line["qty"]) * Number(line["unitPrice"] ?? line["price"]);
+          const rate = Number(line["taxRate"] ?? line["tax_rate"] ?? line["tax"] ?? 0);
+          if (!Number.isFinite(subtotal) || !Number.isFinite(rate)) return result;
+          return {
+            subtotal: result.subtotal + subtotal,
+            tax: result.tax + (subtotal * rate) / 100,
+          };
+        },
+        { subtotal: 0, tax: 0 },
+      );
+      return totals.subtotal > 0 ? (totals.tax / totals.subtotal) * 100 : 0;
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  return 0;
 }
 
 function receiptOutstandingBalance(
@@ -2121,24 +2452,21 @@ function receiptOutstandingBalance(
 function LineItemsField({
   value,
   currency,
+  taxRate,
   onChange,
 }: {
   value: string;
   currency: string;
+  taxRate: number;
   onChange: (value: string, total: number) => void;
 }) {
   const rows = readEditableLineItems(value);
   const updateRows = (next: EditableLineItem[]) => {
-    onChange(JSON.stringify(next), lineItemsTotal(next));
+    onChange(JSON.stringify(next), lineItemsTotal(next, taxRate));
   };
-  const subtotal = rows.reduce((sum, row) => {
-    const quantity = Number(row.quantity);
-    const unitPrice = Number(row.unitPrice);
-    return row.description.trim() && Number.isFinite(quantity) && Number.isFinite(unitPrice)
-      ? sum + quantity * unitPrice
-      : sum;
-  }, 0);
-  const total = lineItemsTotal(rows);
+  const subtotal = lineItemsSubtotal(rows);
+  const tax = (subtotal * taxRate) / 100;
+  const total = subtotal + tax;
 
   return (
     <section className="space-y-3 sm:col-span-2" aria-label="Line items">
@@ -2146,16 +2474,14 @@ function LineItemsField({
         <div>
           <h3 className="text-sm font-semibold">Line items</h3>
           <p className="text-xs text-muted-foreground">
-            Enter one item per row. Tax is a percentage and is included in the total.
+            Enter one item per row. Tax is calculated once on the document subtotal.
           </p>
         </div>
         <Button
           type="button"
           variant="outline"
           size="sm"
-          onClick={() =>
-            updateRows([...rows, { description: "", quantity: "1", unitPrice: "", taxRate: "0" }])
-          }
+          onClick={() => updateRows([...rows, { description: "", quantity: "1", unitPrice: "" }])}
         >
           <Plus /> Add line item
         </Button>
@@ -2178,7 +2504,7 @@ function LineItemsField({
                 <Trash2 />
               </Button>
             </div>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(5rem,0.7fr)_minmax(8rem,1fr)_minmax(6rem,0.7fr)]">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(5rem,0.7fr)_minmax(8rem,1fr)]">
               <label className="space-y-1.5 text-sm font-medium">
                 Description
                 <Textarea
@@ -2226,32 +2552,11 @@ function LineItemsField({
                   }
                 />
               </label>
-              <label className="space-y-1.5 text-sm font-medium">
-                Tax (%)
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={row.taxRate}
-                  onChange={(event) =>
-                    updateRows(
-                      rows.map((item, rowIndex) =>
-                        rowIndex === index ? { ...item, taxRate: event.target.value } : item,
-                      ),
-                    )
-                  }
-                />
-              </label>
             </div>
             <p className="mt-2 text-right text-xs text-muted-foreground">
-              Line total:{" "}
+              Line subtotal:{" "}
               <span className="font-semibold text-foreground">
-                {formatMoney(
-                  (Number(row.quantity) || 0) *
-                    (Number(row.unitPrice) || 0) *
-                    (1 + (Number(row.taxRate) || 0) / 100),
-                  currency,
-                )}
+                {formatMoney((Number(row.quantity) || 0) * (Number(row.unitPrice) || 0), currency)}
               </span>
             </p>
           </div>
@@ -2260,6 +2565,9 @@ function LineItemsField({
       <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 rounded-lg border bg-card px-4 py-3 text-sm">
         <span className="text-muted-foreground">
           Subtotal <b className="ml-1 text-foreground">{formatMoney(subtotal, currency)}</b>
+        </span>
+        <span className="text-muted-foreground">
+          Tax ({taxRate}%) <b className="ml-1 text-foreground">{formatMoney(tax, currency)}</b>
         </span>
         <span className="font-semibold">
           Total incl. tax <b className="ml-1">{formatMoney(total, currency)}</b>
@@ -2275,16 +2583,29 @@ function FieldControl({
   options,
   optionLabels,
   disabled,
+  onError,
   onChange,
 }: {
   field: DemoField;
   value: DemoRecord[keyof DemoRecord] | undefined;
-  options?: string[];
-  optionLabels?: Record<string, string>;
-  disabled?: boolean;
+  options?: string[] | undefined;
+  optionLabels?: Record<string, string> | undefined;
+  disabled?: boolean | undefined;
+  onError?: ((message: string) => void) | undefined;
   onChange: (value: string | number | boolean) => void;
 }) {
   const id = `record-${field.key}`;
+  const readImage = (file: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") resolve(reader.result);
+        else reject(new Error("The selected signature image could not be read."));
+      };
+      reader.onerror = () =>
+        reject(reader.error ?? new Error("The signature image could not be read."));
+      reader.readAsDataURL(file);
+    });
   return (
     <label
       htmlFor={id}
@@ -2303,6 +2624,61 @@ function FieldControl({
           onChange={(event) => onChange(event.target.value)}
           required={field.required}
         />
+      ) : field.type === "signature" ? (
+        <div className="space-y-2">
+          <Input
+            id={id}
+            type="file"
+            accept="image/png,.png"
+            disabled={disabled}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              if (file.type !== "image/png" || !file.name.toLowerCase().endsWith(".png")) {
+                onError?.("Choose a PNG digital signature image.");
+                event.target.value = "";
+                return;
+              }
+              if (file.size > 512 * 1024) {
+                onError?.("Signature images must be 512 KB or smaller.");
+                event.target.value = "";
+                return;
+              }
+              void readImage(file)
+                .then((dataUrl) => {
+                  const encoded = dataUrl.split(",")[1];
+                  if (!encoded) throw new Error("The signature image is not a valid PNG.");
+                  const bytes = atob(encoded);
+                  const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+                  if (pngSignature.some((byte, index) => bytes.charCodeAt(index) !== byte)) {
+                    throw new Error("The signature image is not a valid PNG.");
+                  }
+                  onError?.("");
+                  onChange(dataUrl);
+                })
+                .catch((error: unknown) => {
+                  console.error("Unable to validate the user's PNG signature image.", error);
+                  onError?.("The signature must be a valid PNG file. Choose another PNG image.");
+                });
+            }}
+          />
+          {typeof value === "string" && /^data:image\/png;base64,/i.test(value) && (
+            <div className="flex items-center gap-3">
+              <img
+                src={value}
+                alt="Signature preview"
+                className="h-12 max-w-40 object-contain object-left"
+              />
+              <Button type="button" variant="outline" size="sm" onClick={() => onChange("")}>
+                Remove signature
+              </Button>
+            </div>
+          )}
+          <p className="text-xs font-normal text-muted-foreground">
+            Digitally inserted on documents as a PNG image. It is not a cryptographically verified
+            e-signature. Maximum 512 KB.
+          </p>
+        </div>
       ) : field.type === "select" ? (
         <select
           id={id}
@@ -2402,24 +2778,18 @@ function csvValue(record: DemoRecord, key: keyof DemoRecord) {
         : "";
 }
 
-function nextReference(module: DemoModule, records: DemoRecord[]) {
-  const year = new Date().getFullYear();
-  const sequence = records.reduce((next, record) => {
-    const match = record.reference.match(new RegExp(`^${module.referencePrefix}-${year}-(\\d+)$`));
-    return match ? Math.max(next, Number(match[1]) + 1) : next;
-  }, 1);
-  return `${module.referencePrefix}-${year}-${String(sequence).padStart(3, "0")}`;
-}
-
 function projectLinkedGroups(project: DemoRecord) {
   const definitions = [
     { key: "issues", label: "Project issues" },
     { key: "quotations", label: "Quotations" },
     { key: "customer-orders", label: "Customer purchase orders" },
     { key: "invoices", label: "Customer invoices" },
+    { key: "receipts", label: "Customer receipts" },
     { key: "supplier-invoices", label: "Supplier invoices" },
     { key: "lpos", label: "Supplier LPOs" },
     { key: "payment-vouchers", label: "Payment vouchers" },
+    { key: "credit-notes", label: "Credit notes" },
+    { key: "refunds", label: "Refunds" },
     { key: "deliveries", label: "Delivery notes" },
     { key: "documents", label: "Documents" },
   ];
@@ -2427,7 +2797,7 @@ function projectLinkedGroups(project: DemoRecord) {
     ...definition,
     records: getDemoRecords(definition.key).filter(
       (record) =>
-        record.project === project.title ||
+        (!record.archived && record.project === project.title) ||
         record.project === project.reference ||
         record.counterparty === project.title ||
         (definition.key === "documents" &&
@@ -2470,6 +2840,9 @@ function formatRecordField(
   transactionDocument: TransactionDocumentModel | null,
   showLineItemTotal: boolean,
 ): ReactNode {
+  if (field.type === "signature") {
+    return record["digitalSignature"] ? "Signature image configured" : "No signature image";
+  }
   if (field.key === "lineItems" && transactionDocument) {
     return (
       <LineItemsDisplay

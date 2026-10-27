@@ -64,11 +64,6 @@ export const NOTIFICATION_CATEGORIES = [
     description: "Upcoming and overdue deadlines on your projects",
   },
   {
-    key: "approval",
-    label: "Approvals",
-    description: "Documents waiting for your decision (coming with Approvals)",
-  },
-  {
     key: "finance",
     label: "Finance",
     description: "Overdue receivables and payables (coming with invoicing)",

@@ -31,6 +31,7 @@ describe("transaction document data", () => {
     expect(document.lines).toEqual([
       {
         itemNumber: "001",
+        modelPartNumber: "",
         description: "Network equipment",
         quantity: "3",
         unitPrice: 50_000,
@@ -109,7 +110,6 @@ describe("transaction document data", () => {
       reference: "QUO-2026-994",
       title: "Monitoring deployment",
       counterparty: customer.title,
-      attentionTitle: "Procurement Manager",
       recipientLocation: "Jinja Industrial Area",
       recipientContact: "Isaac Muwanga",
       recipientEmail: "procurement@lakeview.ug",
@@ -136,7 +136,7 @@ describe("transaction document data", () => {
     });
 
     expect(quoteDocument.attention).toEqual({
-      title: "Procurement Manager",
+      title: "",
       contact: "Isaac Muwanga",
       location: "Jinja Industrial Area",
       email: "procurement@lakeview.ug",
@@ -271,12 +271,46 @@ describe("transaction document data", () => {
 
     const document = createTransactionDocument("invoices", invoice, { settings, users });
 
-    expect(document.footerDetails).toContain("TIN: TIN-123456");
+    expect(document.tin).toBe("TIN-123456");
     expect(document.footerDetails).toContain("Phone: +256 700 000 000");
     expect(document.signatureDataUrl).toBe(
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=",
     );
     expect(document.signerName).toBe(invoice.owner);
+  });
+
+  it("uses delivery reference and invoice-style address details", () => {
+    const delivery = getDemoRecords("deliveries")[0];
+    if (!delivery) throw new Error("Delivery test data is unavailable.");
+    const document = createTransactionDocument("deliveries", delivery, {
+      settings: getDemoRecords("settings"),
+    });
+
+    expect(document.metadata).toContainEqual({ label: "Ref", value: delivery.reference });
+    expect(document.attention).not.toBeNull();
+  });
+
+  it("reads each bank field independently from settings", () => {
+    const invoice = getDemoRecords("invoices")[0];
+    if (!invoice) throw new Error("Invoice test data is unavailable.");
+
+    const settings = getDemoRecords("settings").map((setting) => {
+      if (setting.title === "Bank account name")
+        return { ...setting, description: "Pureflex Trading Ltd" };
+      if (setting.title === "A/C") return { ...setting, description: "1234567890" };
+      if (setting.title === "Branch") return { ...setting, description: "Kampala" };
+      if (setting.title === "SWIFT") return { ...setting, description: "UGXUGK22" };
+      return setting;
+    });
+
+    const document = createTransactionDocument("invoices", invoice, { settings });
+
+    expect(document.bankDetails).toEqual({
+      accountName: "Pureflex Trading Ltd",
+      accountNumber: "1234567890",
+      branch: "Kampala",
+      swiftCode: "UGXUGK22",
+    });
   });
 
   it("always includes the company TIN field and accepts PNG digital signatures only", () => {
@@ -303,8 +337,8 @@ describe("transaction document data", () => {
       "refunds",
       "deliveries",
     ]) {
-      expect(createTransactionDocument(module, getDemoRecords(module)[0]).footerDetails).toContain(
-        "TIN: Not set in Settings",
+      expect(createTransactionDocument(module, getDemoRecords(module)[0]).tin).toBe(
+        "Not set in Settings",
       );
     }
     expect(document.signatureDataUrl).toBe("");

@@ -4,6 +4,7 @@ import {
   addProjectComment,
   archiveDemoRecord,
   calculateReceiptOutstandingBalance,
+  closeOverdueProjects,
   generateNextReference,
   getDemoRecords,
   getExchangeRateToUGX,
@@ -89,7 +90,7 @@ describe("local demo workspace", () => {
     ).toBe(true);
     const quotations = DEMO_MODULES.find((module) => module.key === "quotations");
     expect(
-      ["attentionTitle", "recipientLocation", "recipientContact", "recipientEmail"].every((key) =>
+      ["recipientLocation", "recipientContact", "recipientEmail"].every((key) =>
         quotations?.fields.some((field) => field.key === key && field.required),
       ),
     ).toBe(true);
@@ -120,6 +121,40 @@ describe("local demo workspace", () => {
     expect(getDemoRecords("projects").find((record) => record.id === created.id)?.archived).toBe(
       true,
     );
+  });
+
+  it("closes active projects when their deadline is reached", () => {
+    resetDemoData();
+    const overdue = saveDemoRecord("projects", {
+      reference: "PRJ-2026-997",
+      title: "Overdue project",
+      status: "In progress",
+      dueDate: "2026-10-29",
+    });
+    const completed = saveDemoRecord("projects", {
+      reference: "PRJ-2026-996",
+      title: "Completed project",
+      status: "Completed",
+      dueDate: "2026-10-28",
+    });
+    const future = saveDemoRecord("projects", {
+      reference: "PRJ-2026-995",
+      title: "Future project",
+      status: "Planning",
+      dueDate: "2026-10-30",
+    });
+
+    expect(closeOverdueProjects("2026-10-29").map((project) => project.id)).toContain(overdue.id);
+    expect(getDemoRecords("projects").find((project) => project.id === overdue.id)?.status).toBe(
+      "Closed",
+    );
+    expect(getDemoRecords("projects").find((project) => project.id === completed.id)?.status).toBe(
+      "Completed",
+    );
+    expect(getDemoRecords("projects").find((project) => project.id === future.id)?.status).toBe(
+      "Planning",
+    );
+    expect(DEMO_MODULES.find((module) => module.key === "projects")?.statuses).toContain("Closed");
   });
 
   it("keeps project comments with the stage where they were posted", () => {
@@ -361,7 +396,11 @@ describe("local demo workspace", () => {
       expect(item?.fields.some((field) => field.key === "amount")).toBe(false);
       expect(item?.fields.some((field) => field.key === "lineItems")).toBe(true);
     }
-    expect(lpos?.fields.some((field) => ["severity", "owner"].includes(field.key))).toBe(false);
+    expect(lpos?.fields.some((field) => field.key === "severity")).toBe(false);
+    expect(lpos?.fields.find((field) => field.key === "owner")).toMatchObject({
+      type: "select",
+      label: "Responsible person",
+    });
   });
 
   it("calculates receipt balance as invoice amount plus invoice outstanding less receipt total", () => {

@@ -3,6 +3,8 @@ import { formatDate, formatMoney } from "@/lib/format";
 
 export type TransactionDocumentLine = {
   itemNumber: string;
+  modelPartNumber?: string;
+  type?: "item" | "heading";
   description: string;
   quantity: string;
   unitPrice: number | null;
@@ -13,10 +15,14 @@ export type TransactionDocumentLine = {
 
 export type TransactionDocumentModel = {
   companyName: string;
+  tin: string;
   footerDetails: string[];
   title: string;
   number: string;
   signerName: string;
+  signerTitle: string;
+  signerEmail: string;
+  signerPhone: string;
   signatureDataUrl: string;
   counterpartyLabel: string;
   counterparty: string;
@@ -34,7 +40,9 @@ export type TransactionDocumentModel = {
   metadata: { label: string; value: string }[];
   lines: TransactionDocumentLine[];
   notes: string;
+  termsConditions: { title: string; value: string }[];
   disclaimer: string;
+  bankDetails: { branch: string; accountNumber: string; swiftCode: string; accountName: string };
 };
 
 export const TRANSACTION_DOCUMENT_MODULES = new Set([
@@ -69,10 +77,14 @@ const DOCUMENT_TITLES: Record<
     dueDateLabel?: string;
   }
 > = {
-  invoices: { title: "Customer Invoice", counterpartyLabel: "Bill to", amountLabel: "Amount due" },
+  invoices: {
+    title: "Customer Invoice",
+    counterpartyLabel: "Attention",
+    amountLabel: "Amount due",
+  },
   quotations: {
     title: "Quotation",
-    counterpartyLabel: "Prepared for",
+    counterpartyLabel: "Attention",
     amountLabel: "Quoted total",
     dueDateLabel: "Valid until",
   },
@@ -143,9 +155,14 @@ function parseLineItems(value: string, total: number): TransactionDocumentLine[]
           const unitPrice = parseNumber(line["unitPrice"] ?? line["unit_price"] ?? line["price"]);
           const subtotal = quantity !== null && unitPrice !== null ? quantity * unitPrice : null;
           const amount = subtotal ?? parseNumber(line["amount"] ?? line["total"]);
+          const type = line["type"] === "heading" ? "heading" : "item";
           return [
             {
               itemNumber: String(line["itemNo"] ?? line["code"] ?? index + 1).padStart(3, "0"),
+              modelPartNumber: String(
+                line["modelPartNumber"] ?? line["model"] ?? line["partNumber"] ?? "",
+              ),
+              ...(type === "heading" ? { type: "heading" as const } : {}),
               description: String(line["description"] ?? line["title"] ?? line["name"] ?? "Item"),
               quantity: quantity === null ? "—" : String(quantity),
               unitPrice,
@@ -175,6 +192,7 @@ function parseLineItems(value: string, total: number): TransactionDocumentLine[]
         const subtotal = quantity !== null && unitPrice !== null ? quantity * unitPrice : null;
         return {
           itemNumber: String(index + 1).padStart(3, "0"),
+          modelPartNumber: "",
           description: parts[0] || line,
           quantity: quantity === null ? "—" : String(quantity),
           unitPrice,
@@ -188,6 +206,7 @@ function parseLineItems(value: string, total: number): TransactionDocumentLine[]
   return [
     {
       itemNumber: "001",
+      modelPartNumber: "",
       description: "Amount recorded for this transaction",
       quantity: "1",
       unitPrice: total,
@@ -228,13 +247,24 @@ export function createTransactionDocument(
   if (!config) throw new Error(`No document format is configured for "${moduleKey}".`);
   const currency = record.currency || "UGX";
   const settings = options.settings ?? [];
-  const settingValue = (title: string) =>
-    String(
+  const normalizeSettingTitle = (title: string) =>
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  const settingValue = (title: string, aliases: string[] = []) => {
+    const acceptedTitles = new Set([title, ...aliases].map(normalizeSettingTitle));
+    return String(
       settings.find(
-        (setting) => setting.title === title && setting.status === "Active" && !setting.archived,
+        (setting) =>
+          acceptedTitles.has(normalizeSettingTitle(setting.title)) &&
+          setting.status === "Active" &&
+          !setting.archived,
       )?.description ?? "",
     ).trim();
+  };
   const companyName = settingValue("Company name") || "Pureflex Systems Integration Ltd";
+  const tin = settingValue("TIN") || "Not set in Settings";
   const footerFields: [string, string][] = [
     ["Company", companyName],
     ["Location", "Location"],
@@ -242,7 +272,6 @@ export function createTransactionDocument(
     ["Phone", "Phone numbers"],
     ["Email", "Email"],
     ["Website", "Website"],
-    ["TIN", "TIN"],
   ];
   const footerDetails = footerFields
     .map(([label, title]) => {
@@ -250,24 +279,28 @@ export function createTransactionDocument(
       return value ? `${label}: ${value}` : "";
     })
     .filter(Boolean);
-  if (!settingValue("TIN")) footerDetails.push("TIN: Not set in Settings");
   const dueDateValue =
     moduleKey === "quotations" ? record["validityDate"] || record.dueDate : record.dueDate;
   const metadata = [
+    ...(moduleKey === "deliveries" ? [{ label: "Ref", value: record.reference }] : []),
     { label: "Document date", value: formatDate(record.date) },
-    ...(record.project ? [{ label: "Related project", value: record.project }] : []),
+    ...(record["procurementReference"]
+      ? [{ label: "Proc. Ref. No.", value: record["procurementReference"] }]
+      : []),
     ...(record["quotation"] ? [{ label: "Quotation reference", value: record["quotation"] }] : []),
     ...(record["customerOrder"] ? [{ label: "Customer PO", value: record["customerOrder"] }] : []),
     ...(record["lpo"] ? [{ label: "Supplier LPO", value: record["lpo"] }] : []),
     ...(record["supplierInvoiceNumber"]
       ? [{ label: "Supplier invoice no.", value: record["supplierInvoiceNumber"] }]
       : []),
-    ...(record["paymentTerms"] ? [{ label: "Payment terms", value: record["paymentTerms"] }] : []),
     ...(record["paymentMethod"]
       ? [{ label: "Payment method", value: record["paymentMethod"] }]
       : []),
     ...(record["paymentReference"]
       ? [{ label: "Payment reference", value: record["paymentReference"] }]
+      : []),
+    ...(moduleKey === "quotations" && record["vatApplicable"]
+      ? [{ label: "VAT", value: record["vatApplicable"] }]
       : []),
     ...(record["invoiceAllocation"]
       ? [{ label: "Related invoice", value: record["invoiceAllocation"] }]
@@ -299,7 +332,7 @@ export function createTransactionDocument(
       ?.trim() ?? "";
   const attention = CUSTOMER_DOCUMENT_MODULES.has(moduleKey)
     ? {
-        title: String(moduleKey === "quotations" ? record["attentionTitle"] || "" : "").trim(),
+        title: "",
         contact: String(record["recipientContact"] || recipient?.counterparty || "").trim(),
         location: String(record["recipientLocation"] || recipientAddress).trim(),
         email: String(record["recipientEmail"] || recipient?.owner || "").trim(),
@@ -319,10 +352,14 @@ export function createTransactionDocument(
 
   return {
     companyName,
+    tin,
     footerDetails,
     title: config.title,
     number: record.reference,
-    signerName: owner,
+    signerName: signer?.title || owner,
+    signerTitle: signer?.jobTitle || signer?.category || signer?.department || "",
+    signerEmail: signer?.counterparty || "",
+    signerPhone: signer?.phone || "",
     signatureDataUrl: /^data:image\/png;base64,iVBORw0KGgo/i.test(signature) ? signature : "",
     counterpartyLabel: config.counterpartyLabel,
     counterparty: record.counterparty || record["recipient"] || "Not specified",
@@ -340,6 +377,39 @@ export function createTransactionDocument(
     metadata,
     lines,
     notes: record.description,
+    termsConditions: (() => {
+      const value = String(record["termsConditions"] || "");
+      if (!value.trim()) return [];
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (Array.isArray(parsed)) {
+          return parsed.flatMap((item) => {
+            if (typeof item === "string") {
+              const value = item.trim();
+              return value ? [{ title: value, value: "" }] : [];
+            }
+            if (!item || typeof item !== "object") return [];
+            const entry = item as Record<string, unknown>;
+            const title = String(entry.title ?? entry.name ?? "").trim();
+            const value = String(entry.value ?? entry.description ?? "").trim();
+            return title || value ? [{ title, value }] : [];
+          });
+        }
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+      return value
+        .split(/\r?\n/)
+        .map((term) => term.trim())
+        .filter(Boolean)
+        .map((term) => ({ title: term, value: "" }));
+    })(),
     disclaimer: "Review all names, dates, amounts and terms before issuing this document.",
+    bankDetails: {
+      branch: settingValue("Branch", ["Bank branch"]),
+      accountNumber: settingValue("A/C", ["Bank account number"]),
+      swiftCode: settingValue("SWIFT", ["Bank SWIFT code"]),
+      accountName: settingValue("Bank account name", ["Account name"]),
+    },
   };
 }

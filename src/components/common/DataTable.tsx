@@ -60,6 +60,7 @@ export function DataTable<T>({
   customSorts,
   pageSize = 20,
   onRowClick,
+  rowClassName,
   rowActions,
   exportName,
   toolbar,
@@ -82,6 +83,7 @@ export function DataTable<T>({
   customSorts?: { id: string; label: string; compare: (a: T, b: T) => number }[];
   pageSize?: number;
   onRowClick?: (row: T) => void;
+  rowClassName?: (row: T) => string | undefined;
   rowActions?: (row: T) => ReactNode;
   exportName?: string;
   toolbar?: ReactNode;
@@ -339,7 +341,7 @@ export function DataTable<T>({
                 {visible.map((row) => (
                   <TableRow
                     key={rowKey(row)}
-                    className={cn(onRowClick && "cursor-pointer")}
+                    className={cn(onRowClick && "cursor-pointer", rowClassName?.(row))}
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
                   >
                     {columns.map((c) => (

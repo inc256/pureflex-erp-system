@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { FileUp } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/common/FormField";
 import {
   Dialog,
   DialogContent,
@@ -159,12 +160,12 @@ export function ImportCsvDialog({
                   {field.label}
                   {field.required ? " *" : ""}
                 </span>
-                <select
+                <NativeSelect
                   value={mapping[field.key] ?? ""}
                   onChange={(event) =>
                     setMapping((current) => ({ ...current, [field.key]: event.target.value }))
                   }
-                  className="h-9 w-full rounded-md border border-input bg-background px-2"
+                  className="h-9"
                 >
                   <option value="">Do not import</option>
                   {headers.map((header) => (
@@ -172,7 +173,7 @@ export function ImportCsvDialog({
                       {header}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </label>
             ))}
           </div>

@@ -25,7 +25,7 @@ describe("App routing", () => {
     }
   });
 
-  it("matches direct project-linked transaction detail URLs", () => {
+  it("matches direct project-linked transaction and file detail URLs", () => {
     const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
 
     for (const path of [
@@ -36,6 +36,7 @@ describe("App routing", () => {
       "/customer-orders?record=customer-orders-1&fromProject=projects-1",
       "/payment-vouchers?record=payment-vouchers-1&fromProject=projects-1",
       "/deliveries?record=deliveries-1&fromProject=projects-1",
+      "/documents?record=documents-1&fromProject=projects-1",
     ]) {
       expect(router.matchRoutes(path).at(-1)?.routeId).not.toBe(rootRouteId);
     }
@@ -58,7 +59,6 @@ describe("App routing", () => {
         "/projects",
         "/notifications",
         "/invoices",
-        "/receipts",
         "/lpos",
         "/payment-vouchers",
         "/deliveries",

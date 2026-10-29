@@ -2,13 +2,20 @@ import { createFileRoute, notFound, useRouter, useRouterState } from "@tanstack/
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Archive,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Clock3,
   Copy,
   Eye,
   FileUp,
+  Link2,
   MessageCircle,
+  Pencil,
   Plus,
+  Search,
+  Check,
+  X,
   RotateCcw,
   Trash2,
   Undo2,
@@ -16,6 +23,7 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import { DataTable, type Column, type TableFilter } from "@/components/common/DataTable";
+import { NativeSelect } from "@/components/common/FormField";
 import { ImportCsvDialog } from "@/components/common/ImportCsvDialog";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -37,6 +45,7 @@ import {
   addProjectComment,
   archiveDemoRecord,
   calculateReceiptOutstandingBalance,
+  closeOverdueProjects,
   generateNextReference,
   getDemoRecords,
   isValidReferenceFormat,
@@ -91,6 +100,7 @@ const PAGE_DETAIL_MODULES = new Set([
   "lpos",
   "payment-vouchers",
   "deliveries",
+  "documents",
 ]);
 const SETTINGS_RATE_MODULES = new Set(["quotations", "invoices", "lpos"]);
 const CUSTOMER_DOCUMENT_MODULES = new Set([
@@ -104,7 +114,7 @@ const CUSTOMER_DOCUMENT_MODULES = new Set([
 ]);
 
 function customerRecipientValues(customer?: DemoRecord) {
-  const location = String(customer?.location || customer?.description || "")
+  const location = String(customer?.["location"] || customer?.["description"] || "")
     .split("·")[0]
     ?.trim();
   return {
@@ -129,6 +139,12 @@ function ModulePage({ module }: { module: DemoModule }) {
   const router = useRouter();
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
   const records = useDemoRecords(module.key);
+  useEffect(() => {
+    if (module.key !== "projects") return;
+    closeOverdueProjects(todayEAT());
+    const timer = window.setInterval(() => closeOverdueProjects(todayEAT()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [module.key, records]);
   const routeSearch = new URLSearchParams(searchStr);
   const selectedProjectId = module.key === "projects" ? routeSearch.get("project") : null;
   const selectedProject = selectedProjectId
@@ -176,12 +192,17 @@ function ModulePage({ module }: { module: DemoModule }) {
   const columns = useMemo<Column<DemoRecord>[]>(
     () =>
       module.columns.map(({ key, label }, index) => ({
-        id: key,
+        id: String(key),
         header: label,
-        cell: (row) => renderCell(row, key),
+        cell: (row) =>
+          module.key === "projects" && key === "status" && row.status === "Closed" ? (
+            <StatusBadge label="Closed" tone="danger" />
+          ) : (
+            renderCell(row, key)
+          ),
         sortValue: (row) => sortableValue(row[key]),
         csv: (row) => csvValue(row, key),
-        className: key === "reference" ? "whitespace-nowrap" : undefined,
+        ...(key === "reference" ? { className: "whitespace-nowrap" } : {}),
         hideOnMobile: module.columns.length > 4 && index > 2,
       })),
     [module],
@@ -444,7 +465,7 @@ function ModulePage({ module }: { module: DemoModule }) {
         text: `Status changed to ${status}.`,
         createdAt: new Date().toISOString(),
       };
-      values.scopeProgress = JSON.stringify([...readProjectUpdates(record), update]);
+      values["scopeProgress"] = JSON.stringify([...readProjectUpdates(record), update]);
     }
     const updated = saveDemoRecord(module.key, values, record.id);
     toast.success(`Status changed to ${status}.`);
@@ -474,6 +495,7 @@ function ModulePage({ module }: { module: DemoModule }) {
   if (module.key === "projects" && selectedProjectId) {
     return (
       <ProjectDetailPage
+        module={module}
         project={selectedProject}
         focusComment={new URLSearchParams(searchStr).get("comment") === "1"}
         onBack={() => router.history.push("/projects")}
@@ -482,6 +504,15 @@ function ModulePage({ module }: { module: DemoModule }) {
           router.history.push("/projects");
         }}
         onStatusChange={changeRecordStatus}
+        onSaveField={(values) => {
+          if (!selectedProject) return;
+          if (typeof values.status === "string") {
+            changeRecordStatus(selectedProject, values.status);
+            return;
+          }
+          saveDemoRecord("projects", values, selectedProject.id);
+          toast.success("Project details updated.");
+        }}
         onOpenLinked={(key, recordId) => {
           const detailQuery = PAGE_DETAIL_MODULES.has(key)
             ? `?record=${encodeURIComponent(recordId)}&fromProject=${encodeURIComponent(selectedProjectId)}`
@@ -510,6 +541,11 @@ function ModulePage({ module }: { module: DemoModule }) {
           router.history.push(`/${module.key}`);
         }}
         onStatusChange={changeRecordStatus}
+        onSaveField={(values) => {
+          if (!selectedRecord) return;
+          saveDemoRecord(module.key, values, selectedRecord.id);
+          toast.success("Details updated.");
+        }}
       />
     );
   }
@@ -591,12 +627,17 @@ function ModulePage({ module }: { module: DemoModule }) {
                 ? "date"
                 : module.key === "projects"
                   ? "dueDate"
-                  : (module.columns[0]?.key ?? "reference"),
+                  : String(module.columns[0]?.key ?? "reference"),
             dir: module.action === "audit" ? "desc" : "asc",
           }}
           exportName={module.key}
           viewKey={`demo:${module.key}`}
           onRowClick={openRecord}
+          rowClassName={(row) =>
+            isOverdueRecord(row) || (module.key === "projects" && row.status === "Closed")
+              ? "bg-destructive/5 hover:bg-destructive/10 [&>td:first-child]:border-l-4 [&>td:first-child]:border-l-destructive"
+              : undefined
+          }
           emptyTitle={showArchived ? "No archived records" : `No ${module.title.toLowerCase()} yet`}
           emptyDescription={
             showArchived
@@ -622,7 +663,7 @@ function ModulePage({ module }: { module: DemoModule }) {
             module.key,
             values,
             editing?.id,
-            String(values.reason ?? "").trim() || undefined,
+            String(values["reason"] ?? "").trim() || undefined,
           );
           toast.success(
             editing ? "Changes saved in this browser." : "Record added to the local demo.",
@@ -649,6 +690,7 @@ function ModulePage({ module }: { module: DemoModule }) {
                   onStatusChange={(status) => {
                     const updated = changeRecordStatus(details, status);
                     if (updated) setDetails(updated);
+                    return updated;
                   }}
                 />
               )}
@@ -669,16 +711,15 @@ function ModulePage({ module }: { module: DemoModule }) {
                 <h3 className="mb-2 text-sm font-semibold">Record history</h3>
                 <ol className="space-y-2">
                   {[...details.history].reverse().map((event, index) => (
-                    <li key={`${event.at}-${index}`} className="border-l-2 border-border pl-3">
-                      <p className="text-sm font-medium">
-                        {event.action}
-                        {"detail" in event && event.detail ? ` · ${event.detail}` : ""}
-                        {"reason" in event && event.reason ? ` · ${event.reason}` : ""}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {event.actor} · {formatDateTime(event.at)}
-                      </p>
-                    </li>
+                    <HistoryEntry
+                      key={`${event.at}-${index}`}
+                      action={event.action}
+                      actor={event.actor}
+                      at={event.at}
+                      details={"details" in event ? event.details : undefined}
+                      reason={"reason" in event ? event.reason : undefined}
+                      moduleKey={module.key}
+                    />
                   ))}
                 </ol>
               </section>
@@ -755,18 +796,18 @@ function RecordStatusControl({
   return (
     <label className="flex items-center gap-2">
       <span className="sr-only">Change status</span>
-      <select
+      <NativeSelect
         aria-label="Change status"
         value={record.status}
         onChange={(event) => onStatusChange(event.target.value)}
-        className="h-9 min-w-36 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+        className="h-9 min-w-36 font-medium"
       >
         {[...new Set([record.status, ...module.statuses])].map((status) => (
           <option key={status} value={status}>
             {status}
           </option>
         ))}
-      </select>
+      </NativeSelect>
     </label>
   );
 }
@@ -778,6 +819,7 @@ function RecordDetailPage({
   onBack,
   onEdit,
   onStatusChange,
+  onSaveField,
 }: {
   module: DemoModule;
   record: DemoRecord | undefined;
@@ -785,6 +827,7 @@ function RecordDetailPage({
   onBack: () => void;
   onEdit: (record: DemoRecord) => void;
   onStatusChange: (record: DemoRecord, status: string) => DemoRecord | undefined;
+  onSaveField: (values: Partial<DemoRecord>) => void;
 }) {
   const transactionDocument =
     record && TRANSACTION_DOCUMENT_MODULES.has(module.key)
@@ -847,18 +890,17 @@ function RecordDetailPage({
                     <h2 className="text-sm font-semibold">Record history</h2>
                     <p className="text-xs text-muted-foreground">{record.reference}</p>
                   </div>
-                  <ol className="max-h-[min(65vh,32rem)] space-y-3 overflow-y-auto p-4">
+                  <ol className="max-h-[min(65vh,32rem)] space-y-2 overflow-y-auto p-3">
                     {[...record.history].reverse().map((event, index) => (
-                      <li key={`${event.at}-${index}`} className="border-l-2 border-border pl-3">
-                        <p className="text-sm font-medium">
-                          {event.action}
-                          {event.details ? ` · ${event.details}` : ""}
-                          {event.reason ? ` · ${event.reason}` : ""}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {event.actor} · {formatDateTime(event.at)}
-                        </p>
-                      </li>
+                      <HistoryEntry
+                        key={`${event.at}-${index}`}
+                        action={event.action}
+                        actor={event.actor}
+                        at={event.at}
+                        details={event.details}
+                        reason={event.reason}
+                        moduleKey={module.key}
+                      />
                     ))}
                     {!record.history.length && (
                       <li className="text-sm text-muted-foreground">No history recorded yet.</li>
@@ -882,6 +924,9 @@ function RecordDetailPage({
           }
         >
           <DetailList
+            module={module}
+            record={record}
+            onSaveField={onSaveField}
             items={module.fields.map((field) => ({
               key: field.key,
               label: field.label,
@@ -891,6 +936,8 @@ function RecordDetailPage({
                 transactionDocument,
                 module.key === "quotations",
               ),
+              editable: !record.archived && field.type !== "signature",
+              field,
             }))}
           />
           {transactionDocument && (
@@ -905,35 +952,47 @@ function RecordDetailPage({
 }
 
 function ProjectDetailPage({
+  module,
   project,
   focusComment,
   onBack,
   onEdit,
   onStatusChange,
+  onSaveField,
   onOpenLinked,
 }: {
+  module: DemoModule;
   project: DemoRecord | undefined;
   focusComment: boolean;
   onBack: () => void;
   onEdit: (project: DemoRecord) => void;
   onStatusChange: (record: DemoRecord, status: string) => DemoRecord | undefined;
+  onSaveField: (values: Partial<DemoRecord>) => void;
   onOpenLinked: (moduleKey: string, recordId: string) => void;
 }) {
   const [comment, setComment] = useState("");
   const [taggedUser, setTaggedUser] = useState("");
   const [taggedRecordIds, setTaggedRecordIds] = useState<string[]>([]);
+  const [recordSearch, setRecordSearch] = useState("");
   const comments = useProjectComments(project?.id ?? "");
   const users = useDemoRecords("users").filter(
     (user) => !user.archived && user.status === "Active",
   );
   const linkedGroups = project ? projectLinkedGroups(project) : [];
   const availableTaggedRecords = linkedGroups.flatMap((group) =>
-    group.records.map((record) => ({
-      ...record,
-      moduleKey: group.key,
-      moduleLabel: group.label,
-      tagId: `${group.key}:${record.id}`,
-    })),
+    group.records
+      .filter((record) => !record.archived)
+      .map((record) => ({
+        ...record,
+        moduleKey: group.key,
+        moduleLabel: group.label,
+        tagId: `${group.key}:${record.id}`,
+      })),
+  );
+  const filteredTaggedRecords = availableTaggedRecords.filter((record) =>
+    `${record.moduleLabel} ${record.reference} ${record.title} ${record.counterparty}`
+      .toLowerCase()
+      .includes(recordSearch.trim().toLowerCase()),
   );
   const projectFields = DEMO_MODULES.find((item) => item.key === "projects")?.fields ?? [];
   const projectUpdates = project ? readProjectUpdates(project) : [];
@@ -943,7 +1002,10 @@ function ProjectDetailPage({
           action: event.action,
           actor: event.actor,
           at: event.at,
-          detail: [event.details, event.reason].filter(Boolean).join(" · "),
+          detail: event.details,
+          reason: event.reason,
+          context: "",
+          moduleKey: "projects",
         })),
         ...linkedGroups.flatMap((group) =>
           group.records.flatMap((record) =>
@@ -951,7 +1013,10 @@ function ProjectDetailPage({
               action: `${group.label}: ${event.action}`,
               actor: event.actor,
               at: event.at,
-              detail: `${record.reference} · ${record.title}${event.reason ? ` · ${event.reason}` : ""}`,
+              detail: event.details,
+              reason: event.reason,
+              context: `${record.reference} · ${record.title}`,
+              moduleKey: group.key,
             })),
           ),
         ),
@@ -967,6 +1032,7 @@ function ProjectDetailPage({
     setComment("");
     setTaggedUser("");
     setTaggedRecordIds([]);
+    setRecordSearch("");
     toast.success("Comment added to the project in this browser.");
   };
 
@@ -987,7 +1053,12 @@ function ProjectDetailPage({
         meta={
           project ? (
             <>
-              {project.status && <StatusBadge label={project.status} tone="neutral" />}
+              {project.status && (
+                <StatusBadge
+                  label={project.status}
+                  tone={project.status === "Closed" ? "danger" : "neutral"}
+                />
+              )}
               {!project.archived && (
                 <RecordStatusControl
                   module={DEMO_MODULES.find((item) => item.key === "projects")!}
@@ -1022,17 +1093,18 @@ function ProjectDetailPage({
                       Project and linked record activity
                     </p>
                   </div>
-                  <ol className="max-h-[min(65vh,32rem)] space-y-3 overflow-y-auto p-4">
+                  <ol className="max-h-[min(65vh,32rem)] space-y-2 overflow-y-auto p-3">
                     {timeline.map((event, index) => (
-                      <li key={`${event.at}-${index}`} className="border-l-2 border-border pl-3">
-                        <p className="text-sm font-medium">
-                          {event.action}
-                          {event.detail ? ` · ${event.detail}` : ""}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {event.actor} · {formatDateTime(event.at)}
-                        </p>
-                      </li>
+                      <HistoryEntry
+                        key={`${event.at}-${index}`}
+                        action={event.action}
+                        actor={event.actor}
+                        at={event.at}
+                        details={event.detail}
+                        reason={event.reason}
+                        context={event.context}
+                        moduleKey={event.moduleKey}
+                      />
                     ))}
                     {!timeline.length && (
                       <li className="text-sm text-muted-foreground">No history recorded yet.</li>
@@ -1051,6 +1123,9 @@ function ProjectDetailPage({
         <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(24rem,1.05fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5 xl:col-start-2 xl:row-start-1">
             <DetailList
+              module={module}
+              record={project}
+              onSaveField={onSaveField}
               items={projectFields
                 .filter((field) => field.key !== "scopeProgress")
                 .map((field) => ({
@@ -1065,6 +1140,8 @@ function ProjectDetailPage({
                         : field.key === "date" || field.key === "dueDate"
                           ? formatDate(String(project[field.key] || ""))
                           : String(project[field.key] ?? "—") || "—",
+                  editable: !project.archived && field.type !== "signature",
+                  field,
                 }))}
             />
             {projectUpdates.length > 0 && (
@@ -1241,54 +1318,132 @@ function ProjectDetailPage({
                         }
                       }}
                     />
-                    <label className="block max-w-sm space-y-1.5 text-xs font-semibold">
-                      Tag a teammate
-                      <select
-                        aria-label="Tag a user"
-                        value={taggedUser}
-                        onChange={(event) => setTaggedUser(event.target.value)}
-                        className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-normal"
-                      >
-                        <option value="">No teammate tagged</option>
-                        {users.map((user) => (
-                          <option key={user.id} value={user.title}>
-                            {user.title}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {availableTaggedRecords.length > 0 && (
-                      <fieldset className="space-y-1.5">
-                        <legend className="text-xs font-semibold">Select related records</legend>
-                        <div className="grid max-h-40 gap-1 overflow-y-auto rounded-md border bg-background p-2 sm:grid-cols-2">
-                          {availableTaggedRecords.map((record) => (
-                            <label
-                              key={record.tagId}
-                              className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-2 text-xs transition-colors hover:bg-muted/50"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={taggedRecordIds.includes(record.tagId)}
-                                onChange={(event) =>
-                                  setTaggedRecordIds((current) =>
-                                    event.target.checked
-                                      ? [...current, record.tagId]
-                                      : current.filter((id) => id !== record.tagId),
-                                  )
-                                }
-                                className="mt-0.5 size-4 accent-primary"
-                              />
-                              <span className="min-w-0">
-                                <span className="block font-medium">{record.moduleLabel}</span>
-                                <span className="mt-0.5 block break-words text-muted-foreground">
-                                  {record.reference} · {record.title}
-                                </span>
-                              </span>
-                            </label>
+                    <div className="flex w-full flex-row items-end gap-2 sm:gap-3">
+                      <label className="block min-w-0 flex-1 space-y-1.5 text-xs font-semibold">
+                        Tag a teammate
+                        <NativeSelect
+                          aria-label="Tag a user"
+                          value={taggedUser}
+                          onChange={(event) => setTaggedUser(event.target.value)}
+                          className="mt-1 font-normal"
+                        >
+                          <option value="">No teammate tagged</option>
+                          {users.map((user) => (
+                            <option key={user.id} value={user.title}>
+                              {user.title}
+                            </option>
                           ))}
-                        </div>
-                      </fieldset>
-                    )}
+                        </NativeSelect>
+                      </label>
+                      {availableTaggedRecords.length > 0 && (
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="h-10 shrink-0 px-2 text-xs sm:px-3 sm:text-sm"
+                            >
+                              <Link2 />
+                              Related records
+                              {taggedRecordIds.length > 0 && (
+                                <span className="rounded-full bg-muted px-1.5 text-xs">
+                                  {taggedRecordIds.length}
+                                </span>
+                              )}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            side="top"
+                            align="start"
+                            sideOffset={8}
+                            className="w-[min(28rem,calc(100vw-2rem))] p-0"
+                          >
+                            <div className="border-b px-3 py-3">
+                              <h4 className="text-sm font-semibold">Select related records</h4>
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                Choose an active record related to this project.
+                              </p>
+                              <div className="relative mt-3">
+                                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                                <Input
+                                  aria-label="Search related records"
+                                  placeholder="Search records…"
+                                  value={recordSearch}
+                                  onChange={(event) => setRecordSearch(event.target.value)}
+                                  className="pl-9"
+                                />
+                              </div>
+                            </div>
+                            <div className="max-h-64 space-y-3 overflow-y-auto p-2">
+                              {linkedGroups.map((group) => {
+                                const records = filteredTaggedRecords.filter(
+                                  (record) => record.moduleKey === group.key,
+                                );
+                                if (!records.length) return null;
+                                return (
+                                  <section key={group.key}>
+                                    <h5 className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                      {group.label}
+                                    </h5>
+                                    <div className="space-y-0.5">
+                                      {records.map((record) => (
+                                        <label
+                                          key={record.tagId}
+                                          className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-2 text-xs transition-colors hover:bg-muted/50"
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={taggedRecordIds.includes(record.tagId)}
+                                            onChange={(event) =>
+                                              setTaggedRecordIds((current) =>
+                                                event.target.checked
+                                                  ? [...current, record.tagId]
+                                                  : current.filter((id) => id !== record.tagId),
+                                              )
+                                            }
+                                            className="mt-0.5 size-4 accent-primary"
+                                          />
+                                          <span className="min-w-0">
+                                            <span className="block font-medium">
+                                              {record.reference}
+                                            </span>
+                                            <span className="mt-0.5 block break-words text-muted-foreground">
+                                              {record.title}
+                                              {record.counterparty
+                                                ? ` · ${record.counterparty}`
+                                                : ""}
+                                            </span>
+                                          </span>
+                                        </label>
+                                      ))}
+                                    </div>
+                                  </section>
+                                );
+                              })}
+                              {!filteredTaggedRecords.length && (
+                                <p className="px-2 py-5 text-center text-sm text-muted-foreground">
+                                  No records match your search.
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between border-t px-3 py-2">
+                              <span className="text-xs text-muted-foreground">
+                                {taggedRecordIds.length} selected
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setTaggedRecordIds([])}
+                                disabled={!taggedRecordIds.length}
+                              >
+                                Clear
+                              </Button>
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
                       <span className="text-xs text-muted-foreground">
                         Tip: Ctrl + Enter to post
@@ -1333,9 +1488,22 @@ const SETTING_GROUPS = [
 
 function SettingsDashboard({ records }: { records: DemoRecord[] }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const persistedDrafts = useRef<Record<string, string>>({});
 
   useEffect(() => {
-    setDrafts(Object.fromEntries(records.map((record) => [record.id, record.description])));
+    setDrafts((current) => {
+      const next = { ...current };
+      records.forEach((record) => {
+        const previousPersistedValue = persistedDrafts.current[record.id];
+        if (!(record.id in next) || previousPersistedValue === current[record.id]) {
+          next[record.id] = record.description;
+        }
+      });
+      return next;
+    });
+    persistedDrafts.current = Object.fromEntries(
+      records.map((record) => [record.id, record.description]),
+    );
   }, [records]);
 
   const saveGroup = (groupRecords: DemoRecord[]) => {
@@ -1350,11 +1518,16 @@ function SettingsDashboard({ records }: { records: DemoRecord[] }) {
       );
       return;
     }
+    const savedValues = Object.fromEntries(
+      groupRecords.map((record) => [record.id, drafts[record.id] ?? record.description]),
+    );
     groupRecords.forEach((record) => {
-      if (drafts[record.id] !== record.description) {
-        saveDemoRecord("settings", { description: drafts[record.id] ?? "" }, record.id);
+      const value = savedValues[record.id];
+      if (value !== record.description) {
+        saveDemoRecord("settings", { description: value ?? record.description }, record.id);
       }
     });
+    persistedDrafts.current = { ...persistedDrafts.current, ...savedValues };
     toast.success("Settings saved in this browser.");
   };
 
@@ -1441,6 +1614,7 @@ function RecordFormDialog({
   const settings = useDemoRecords("settings");
   const [values, setValues] = useState<Partial<DemoRecord>>({});
   const [formError, setFormError] = useState("");
+  const initializedFormKey = useRef<string | null>(null);
   const customerProjectModules = new Set([
     "projects",
     "quotations",
@@ -1499,9 +1673,9 @@ function RecordFormDialog({
   const quotationOptions = [
     ...sourceQuotations.map((quotation) => quotation.reference),
     ...(["projects", "invoices"].includes(module.key) &&
-    values.quotation &&
-    !sourceQuotations.some((quotation) => quotation.reference === values.quotation)
-      ? [String(values.quotation)]
+    values["quotation"] &&
+    !sourceQuotations.some((quotation) => quotation.reference === values["quotation"])
+      ? [String(values["quotation"])]
       : []),
   ];
   const quotationOptionLabels = Object.fromEntries([
@@ -1510,28 +1684,28 @@ function RecordFormDialog({
       `${quotation.reference} · ${quotation.title}`,
     ]),
     ...(["projects", "invoices"].includes(module.key) &&
-    values.quotation &&
-    !sourceQuotations.some((quotation) => quotation.reference === values.quotation)
-      ? [[String(values.quotation), `${values.quotation} · unavailable`]]
+    values["quotation"] &&
+    !sourceQuotations.some((quotation) => quotation.reference === values["quotation"])
+      ? [[String(values["quotation"]), `${values["quotation"]} · unavailable`]]
       : []),
   ]);
   const customerOrderOptions = [
     ...customerOrders.map((order) => order.reference),
-    ...(values.customerOrder &&
-    !customerOrders.some((order) => order.reference === values.customerOrder)
-      ? [String(values.customerOrder)]
+    ...(values["customerOrder"] &&
+    !customerOrders.some((order) => order.reference === values["customerOrder"])
+      ? [String(values["customerOrder"])]
       : []),
   ];
   const customerOrderOptionLabels = Object.fromEntries([
     ...customerOrders.map((order) => [order.reference, `${order.reference} · ${order.title}`]),
-    ...(values.customerOrder &&
-    !customerOrders.some((order) => order.reference === values.customerOrder)
-      ? [[String(values.customerOrder), `${values.customerOrder} · unavailable`]]
+    ...(values["customerOrder"] &&
+    !customerOrders.some((order) => order.reference === values["customerOrder"])
+      ? [[String(values["customerOrder"]), `${values["customerOrder"]} · unavailable`]]
       : []),
   ]);
   const responsibleUsers = [
     ...users.map((user) => user.title),
-    ...(["projects", "quotations", "invoices", "payment-vouchers", "deliveries"].includes(
+    ...(["projects", "quotations", "invoices", "payment-vouchers", "deliveries", "lpos"].includes(
       module.key,
     ) &&
     values.owner &&
@@ -1541,7 +1715,7 @@ function RecordFormDialog({
   ];
   const responsibleUserOptionLabels = Object.fromEntries([
     ...users.map((user) => [user.title, user.title]),
-    ...(["projects", "quotations", "invoices", "payment-vouchers", "deliveries"].includes(
+    ...(["projects", "quotations", "invoices", "payment-vouchers", "deliveries", "lpos"].includes(
       module.key,
     ) &&
     values.owner &&
@@ -1550,14 +1724,21 @@ function RecordFormDialog({
       : []),
   ]);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedFormKey.current = null;
+      return;
+    }
+    const formKey = `${module.key}:${record?.id ?? "new"}`;
+    if (initializedFormKey.current === formKey) return;
+    initializedFormKey.current = formKey;
+
     let initial: Partial<DemoRecord> = record
       ? {
           ...record,
           ...(module.key === "projects" && [record.title, record.reference].includes(record.project)
             ? { project: "" }
             : {}),
-          ...(module.key === "quotations" && !record.validityDate && record.dueDate
+          ...(module.key === "quotations" && !record["validityDate"] && record.dueDate
             ? { validityDate: record.dueDate }
             : {}),
         }
@@ -1584,7 +1765,7 @@ function RecordFormDialog({
       initial = {
         ...initial,
         location:
-          initial.location || customerRecipientValues(record ?? undefined).recipientLocation,
+          initial["location"] || customerRecipientValues(record ?? undefined).recipientLocation,
       };
     }
     if (CUSTOMER_DOCUMENT_MODULES.has(module.key)) {
@@ -1592,9 +1773,9 @@ function RecordFormDialog({
       const profile = customerRecipientValues(customer);
       initial = {
         ...initial,
-        recipientLocation: initial.recipientLocation || profile.recipientLocation,
-        recipientContact: initial.recipientContact || profile.recipientContact,
-        recipientEmail: initial.recipientEmail || profile.recipientEmail,
+        recipientLocation: initial["recipientLocation"] || profile.recipientLocation,
+        recipientContact: initial["recipientContact"] || profile.recipientContact,
+        recipientEmail: initial["recipientEmail"] || profile.recipientEmail,
       };
     }
     if (module.key === "projects") {
@@ -1619,7 +1800,7 @@ function RecordFormDialog({
       if (!hasPricedItems) {
         const legacyDescriptions = [
           ...parsedRows.map((item) => item.description),
-          ...(module.key === "deliveries" && record.items ? [String(record.items)] : []),
+          ...(module.key === "deliveries" && record["items"] ? [String(record["items"])] : []),
         ]
           .map((item) => item.trim())
           .filter((item) => item && item !== "—");
@@ -1666,7 +1847,7 @@ function RecordFormDialog({
     }
     setValues(initial);
     setFormError("");
-  }, [open, record, module, records, settings, invoices, customers]);
+  }, [open, record, module, records, customers, settings, invoices]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1694,7 +1875,7 @@ function RecordFormDialog({
     }
     if (
       CUSTOMER_DOCUMENT_MODULES.has(module.key) &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values.recipientEmail ?? "").trim())
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values["recipientEmail"] ?? "").trim())
     ) {
       setFormError("Enter a valid customer email address.");
       return;
@@ -1711,7 +1892,8 @@ function RecordFormDialog({
     }
     if (module.fields.some((field) => field.key === "lineItems")) {
       const items = readEditableLineItems(String(values["lineItems"] ?? ""));
-      const enteredItems = items.filter(
+      const completeItems = items.filter((item) => item.type !== "heading");
+      const enteredItems = completeItems.filter(
         (item) => item.description.trim() || item.quantity !== "1" || item.unitPrice !== "",
       );
       if (
@@ -1722,7 +1904,8 @@ function RecordFormDialog({
             !item.quantity ||
             !item.unitPrice ||
             Number(item.quantity) <= 0 ||
-            Number(item.unitPrice) < 0,
+            Number(item.unitPrice) < 0 ||
+            !Number.isFinite(Number(item.unitPrice)),
         )
       ) {
         setFormError(
@@ -1752,7 +1935,7 @@ function RecordFormDialog({
       const previousUpdates = readProjectUpdates(record);
       const nextUpdates = readProjectUpdates({
         ...record,
-        scopeProgress: String(values.scopeProgress ?? "[]"),
+        ["scopeProgress"]: String(values["scopeProgress"] ?? "[]"),
       });
       if (
         changedStatus &&
@@ -1773,7 +1956,9 @@ function RecordFormDialog({
       values.status === "Completed" &&
       record?.status !== "Completed"
     ) {
-      const linkedNames = [record?.title, String(values.title ?? "")].filter(Boolean);
+      const linkedNames = [record?.title, String(values.title ?? "")].filter(
+        (name): name is string => Boolean(name),
+      );
       const openDeliveries = getDemoRecords("deliveries").filter(
         (delivery) => linkedNames.includes(delivery.project) && delivery.status !== "Delivered",
       );
@@ -1860,6 +2045,7 @@ function RecordFormDialog({
         ? {
             lineItems: JSON.stringify(
               readEditableLineItems(String(values["lineItems"] ?? "")).map((item) => ({
+                type: item.type === "heading" ? "heading" : "item",
                 description: item.description,
                 quantity: item.quantity,
                 unitPrice: item.unitPrice,
@@ -1928,6 +2114,14 @@ function RecordFormDialog({
                       setValues((previous) => ({ ...previous, scopeProgress }))
                     }
                   />
+                ) : field.key === "termsConditions" ? (
+                  <TermsConditionsField
+                    key={field.key}
+                    value={String(values[field.key] ?? "")}
+                    onChange={(terms) =>
+                      setValues((previous) => ({ ...previous, termsConditions: terms }))
+                    }
+                  />
                 ) : field.key === "lineItems" ? (
                   <LineItemsField
                     key={field.key}
@@ -1991,6 +2185,7 @@ function RecordFormDialog({
                                         "invoices",
                                         "payment-vouchers",
                                         "deliveries",
+                                        "lpos",
                                       ].includes(module.key) && field.key === "owner"
                                     ? responsibleUsers
                                     : field.options
@@ -2015,6 +2210,7 @@ function RecordFormDialog({
                                       "invoices",
                                       "payment-vouchers",
                                       "deliveries",
+                                      "lpos",
                                     ].includes(module.key) && field.key === "owner"
                                   ? responsibleUserOptionLabels
                                   : undefined
@@ -2220,7 +2416,7 @@ function RecordFormDialog({
 }
 
 function readProjectUpdates(project: Partial<DemoRecord>): ProjectUpdate[] {
-  const value = project.scopeProgress;
+  const value = project["scopeProgress"];
   if (typeof value === "string" && value.trim()) {
     try {
       const parsed: unknown = JSON.parse(value);
@@ -2229,18 +2425,18 @@ function readProjectUpdates(project: Partial<DemoRecord>): ProjectUpdate[] {
           if (!entry || typeof entry !== "object") return [];
           const update = entry as Record<string, unknown>;
           if (
-            (update.type !== "Scope" && update.type !== "Progress") ||
-            typeof update.text !== "string"
+            (update["type"] !== "Scope" && update["type"] !== "Progress") ||
+            typeof update["text"] !== "string"
           ) {
             return [];
           }
           return [
             {
-              id: String(update.id ?? `${update.createdAt}-${update.type}`),
-              type: update.type,
-              status: String(update.status ?? project.status ?? ""),
-              text: update.text,
-              createdAt: String(update.createdAt ?? project.date ?? todayEAT()),
+              id: String(update["id"] ?? `${update["createdAt"]}-${update["type"]}`),
+              type: update["type"],
+              status: String(update["status"] ?? project.status ?? ""),
+              text: update["text"],
+              createdAt: String(update["createdAt"] ?? project.date ?? todayEAT()),
             },
           ];
         });
@@ -2317,14 +2513,14 @@ function ProjectUpdatesField({
       <div className="grid gap-3 sm:grid-cols-[minmax(10rem,0.35fr)_minmax(0,1fr)]">
         <label className="space-y-1.5 text-sm font-medium">
           Layer type
-          <select
+          <NativeSelect
             value={type}
             onChange={(event) => setType(event.target.value as ProjectUpdate["type"])}
-            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            className="font-normal"
           >
             <option value="Scope">Scope change</option>
             <option value="Progress">Progress update</option>
-          </select>
+          </NativeSelect>
         </label>
         {type === "Progress" && (
           <div className="space-y-1.5 text-sm font-medium">
@@ -2359,6 +2555,8 @@ function ProjectUpdatesField({
 }
 
 type EditableLineItem = {
+  type?: "item" | "heading";
+  modelPartNumber?: string;
   description: string;
   quantity: string;
   unitPrice: string;
@@ -2374,6 +2572,10 @@ function readEditableLineItems(value: string): EditableLineItem[] {
         const line = entry as Record<string, unknown>;
         return [
           {
+            type: line["type"] === "heading" ? "heading" : "item",
+            modelPartNumber: String(
+              line["modelPartNumber"] ?? line["model"] ?? line["partNumber"] ?? "",
+            ),
             description: String(line["description"] ?? ""),
             quantity: String(line["quantity"] ?? "1"),
             unitPrice: String(line["unitPrice"] ?? ""),
@@ -2399,6 +2601,7 @@ function readEditableLineItems(value: string): EditableLineItem[] {
 
 function lineItemsSubtotal(rows: EditableLineItem[]) {
   return rows.reduce((sum, row) => {
+    if (row.type === "heading") return sum;
     const quantity = Number(row.quantity);
     const unitPrice = Number(row.unitPrice);
     if (!row.description.trim() || !Number.isFinite(quantity) || !Number.isFinite(unitPrice)) {
@@ -2449,6 +2652,104 @@ function receiptOutstandingBalance(
   return calculateReceiptOutstandingBalance(invoice, receiptTotal);
 }
 
+function TermsConditionsField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  type TermItem = { title: string; value: string };
+  const readItems = (): TermItem[] => {
+    if (!value.trim()) return [{ title: "", value: "" }];
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        const items = parsed.flatMap((item): TermItem[] => {
+          if (typeof item === "string") return [{ title: item, value: "" }];
+          if (!item || typeof item !== "object") return [];
+          const term = item as Record<string, unknown>;
+          return [
+            {
+              title: String(term["title"] ?? term["name"] ?? ""),
+              value: String(term["value"] ?? term["description"] ?? ""),
+            },
+          ];
+        });
+        return items.length ? items : [{ title: "", value: "" }];
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    return value
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((item) => ({ title: item, value: "" }));
+  };
+  const items = readItems();
+  const update = (next: TermItem[]) => onChange(JSON.stringify(next));
+
+  return (
+    <section className="space-y-3 sm:col-span-2" aria-label="Terms and Conditions">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">Terms &amp; Conditions</h3>
+          <p className="text-xs text-muted-foreground">Add one condition per list item.</p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => update([...items, { title: "", value: "" }])}
+        >
+          <Plus /> Add term
+        </Button>
+      </div>
+      <div className="space-y-2">
+        {items.map((item, index) => (
+          <div key={index} className="flex items-start gap-2">
+            <span className="mt-2.5 text-xs font-semibold text-muted-foreground">{index + 1}.</span>
+            <div className="grid flex-1 gap-2 sm:grid-cols-2">
+              <Input
+                value={item.title}
+                placeholder="Title, e.g. Validity"
+                onChange={(event) =>
+                  update(
+                    items.map((entry, itemIndex) =>
+                      itemIndex === index ? { ...entry, title: event.target.value } : entry,
+                    ),
+                  )
+                }
+              />
+              <Textarea
+                rows={2}
+                value={item.value}
+                placeholder="Value or description"
+                onChange={(event) =>
+                  update(
+                    items.map((entry, itemIndex) =>
+                      itemIndex === index ? { ...entry, value: event.target.value } : entry,
+                    ),
+                  )
+                }
+              />
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove term ${index + 1}`}
+              onClick={() => update(items.filter((_, itemIndex) => itemIndex !== index))}
+            >
+              <Trash2 />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function LineItemsField({
   value,
   currency,
@@ -2464,6 +2765,14 @@ function LineItemsField({
   const updateRows = (next: EditableLineItem[]) => {
     onChange(JSON.stringify(next), lineItemsTotal(next, taxRate));
   };
+  const moveRow = (index: number, destination: number) => {
+    if (destination < 0 || destination >= rows.length || destination === index) return;
+    const next = [...rows];
+    const [row] = next.splice(index, 1);
+    if (!row) return;
+    next.splice(destination, 0, row);
+    updateRows(next);
+  };
   const subtotal = lineItemsSubtotal(rows);
   const tax = (subtotal * taxRate) / 100;
   const total = subtotal + tax;
@@ -2477,90 +2786,201 @@ function LineItemsField({
             Enter one item per row. Tax is calculated once on the document subtotal.
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => updateRows([...rows, { description: "", quantity: "1", unitPrice: "" }])}
-        >
-          <Plus /> Add line item
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => updateRows([...rows, { description: "", quantity: "1", unitPrice: "" }])}
+          >
+            <Plus /> Add line item
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              updateRows([
+                ...rows,
+                { type: "heading", description: "", quantity: "", unitPrice: "" },
+              ]);
+            }}
+          >
+            <Plus /> Add title row
+          </Button>
+        </div>
       </div>
       <div className="space-y-3">
-        {rows.map((row, index) => (
-          <div key={index} className="rounded-lg border bg-muted/20 p-3">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Item {String(index + 1).padStart(2, "0")}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`Remove item ${index + 1}`}
-                disabled={rows.length === 1}
-                onClick={() => updateRows(rows.filter((_, rowIndex) => rowIndex !== index))}
-              >
-                <Trash2 />
-              </Button>
+        {rows.map((row, index) =>
+          row.type === "heading" ? (
+            <div
+              key={index}
+              className="rounded-lg border border-l-4 border-l-emerald-600 bg-card p-3"
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Title row
+                </span>
+                <div className="flex items-center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Move title row up"
+                    disabled={index === 0}
+                    onClick={() => moveRow(index, index - 1)}
+                  >
+                    <ArrowUp />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Move title row down"
+                    disabled={index === rows.length - 1}
+                    onClick={() => moveRow(index, index + 1)}
+                  >
+                    <ArrowDown />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Remove title row"
+                    onClick={() => updateRows(rows.filter((_, rowIndex) => rowIndex !== index))}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              </div>
+              <Input
+                value={row.description}
+                placeholder="Optional highlight title"
+                onChange={(event) =>
+                  updateRows(
+                    rows.map((item, rowIndex) =>
+                      rowIndex === index ? { ...item, description: event.target.value } : item,
+                    ),
+                  )
+                }
+              />
             </div>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(5rem,0.7fr)_minmax(8rem,1fr)]">
-              <label className="space-y-1.5 text-sm font-medium">
-                Description
-                <Textarea
-                  rows={2}
-                  value={row.description}
-                  placeholder="Describe the goods or service"
-                  onChange={(event) =>
-                    updateRows(
-                      rows.map((item, rowIndex) =>
-                        rowIndex === index ? { ...item, description: event.target.value } : item,
-                      ),
-                    )
-                  }
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium">
-                Quantity
-                <Input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={row.quantity}
-                  onChange={(event) =>
-                    updateRows(
-                      rows.map((item, rowIndex) =>
-                        rowIndex === index ? { ...item, quantity: event.target.value } : item,
-                      ),
-                    )
-                  }
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium">
-                Unit price ({currency})
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={row.unitPrice}
-                  onChange={(event) =>
-                    updateRows(
-                      rows.map((item, rowIndex) =>
-                        rowIndex === index ? { ...item, unitPrice: event.target.value } : item,
-                      ),
-                    )
-                  }
-                />
-              </label>
+          ) : (
+            <div key={index} className="rounded-lg border bg-muted/20 p-3">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Item {String(index + 1).padStart(2, "0")}
+                </span>
+                <div className="flex items-center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Move item ${index + 1} up`}
+                    disabled={index === 0}
+                    onClick={() => moveRow(index, index - 1)}
+                  >
+                    <ArrowUp />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Move item ${index + 1} down`}
+                    disabled={index === rows.length - 1}
+                    onClick={() => moveRow(index, index + 1)}
+                  >
+                    <ArrowDown />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove item ${index + 1}`}
+                    disabled={rows.length === 1}
+                    onClick={() => updateRows(rows.filter((_, rowIndex) => rowIndex !== index))}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-[minmax(7rem,0.8fr)_minmax(0,2fr)_minmax(5rem,0.7fr)_minmax(8rem,1fr)]">
+                <label className="space-y-1.5 text-sm font-medium">
+                  Model / Part no. (optional)
+                  <Input
+                    value={row.modelPartNumber ?? ""}
+                    placeholder="Enter model or part number"
+                    onChange={(event) =>
+                      updateRows(
+                        rows.map((item, rowIndex) =>
+                          rowIndex === index
+                            ? { ...item, modelPartNumber: event.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Description
+                  <Textarea
+                    rows={2}
+                    value={row.description}
+                    placeholder="Describe the goods or service"
+                    onChange={(event) =>
+                      updateRows(
+                        rows.map((item, rowIndex) =>
+                          rowIndex === index ? { ...item, description: event.target.value } : item,
+                        ),
+                      )
+                    }
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Quantity
+                  <Input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={row.quantity}
+                    onChange={(event) =>
+                      updateRows(
+                        rows.map((item, rowIndex) =>
+                          rowIndex === index ? { ...item, quantity: event.target.value } : item,
+                        ),
+                      )
+                    }
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Unit price ({currency})
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={row.unitPrice}
+                    onChange={(event) =>
+                      updateRows(
+                        rows.map((item, rowIndex) =>
+                          rowIndex === index ? { ...item, unitPrice: event.target.value } : item,
+                        ),
+                      )
+                    }
+                  />
+                </label>
+              </div>
+              <p className="mt-2 text-right text-xs text-muted-foreground">
+                Line subtotal:{" "}
+                <span className="font-semibold text-foreground">
+                  {formatMoney(
+                    (Number(row.quantity) || 0) * (Number(row.unitPrice) || 0),
+                    currency,
+                  )}
+                </span>
+              </p>
             </div>
-            <p className="mt-2 text-right text-xs text-muted-foreground">
-              Line subtotal:{" "}
-              <span className="font-semibold text-foreground">
-                {formatMoney((Number(row.quantity) || 0) * (Number(row.unitPrice) || 0), currency)}
-              </span>
-            </p>
-          </div>
-        ))}
+          ),
+        )}
       </div>
       <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 rounded-lg border bg-card px-4 py-3 text-sm">
         <span className="text-muted-foreground">
@@ -2680,13 +3100,13 @@ function FieldControl({
           </p>
         </div>
       ) : field.type === "select" ? (
-        <select
+        <NativeSelect
           id={id}
           value={String(value ?? "")}
           onChange={(event) => onChange(event.target.value)}
           required={field.required}
           disabled={disabled}
-          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+          className="font-normal"
         >
           <option value="">Select…</option>
           {(options ?? []).map((option) => (
@@ -2694,7 +3114,7 @@ function FieldControl({
               {optionLabels?.[option] ?? option}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       ) : field.type === "readonly" ? (
         <output
           id={id}
@@ -2742,15 +3162,15 @@ function renderCell(record: DemoRecord, key: keyof DemoRecord) {
   const value = record[key];
   if (key === "status") {
     const status = String(value);
-    const tone = /paid|approved|complete|delivered|resolved|active|read|accepted|allocated/i.test(
-      status,
-    )
-      ? "positive"
-      : /overdue|rejected|cancelled|critical|at risk|unpaid/i.test(status)
-        ? "danger"
-        : /awaiting|review|partial|progress|transit|unread/i.test(status)
-          ? "warning"
-          : "neutral";
+    const tone = isOverdueRecord(record)
+      ? "danger"
+      : /paid|approved|complete|delivered|resolved|active|read|accepted|allocated/i.test(status)
+        ? "positive"
+        : /overdue|rejected|cancelled|critical|at risk|unpaid/i.test(status)
+          ? "danger"
+          : /awaiting|review|partial|progress|transit|unread/i.test(status)
+            ? "warning"
+            : "neutral";
     return <StatusBadge label={status} tone={tone} />;
   }
   if (key === "amount") return formatMoney(Number(value || 0), record.currency);
@@ -2761,6 +3181,31 @@ function renderCell(record: DemoRecord, key: keyof DemoRecord) {
   if (key === "reference")
     return <span className="ref-code text-muted-foreground">{String(value ?? "—")}</span>;
   return String(value ?? "—") || "—";
+}
+
+function isOverdueRecord(record: DemoRecord) {
+  const resolvedStatuses = new Set([
+    "paid",
+    "void",
+    "voided",
+    "cancelled",
+    "closed",
+    "completed",
+    "resolved",
+    "delivered",
+    "received",
+  ]);
+  const status = record.status.trim().toLowerCase();
+  const dueDate = record.dueDate?.slice(0, 10);
+  return (
+    /overdue/i.test(status) ||
+    Boolean(
+      dueDate &&
+      /^\d{4}-\d{2}-\d{2}$/.test(dueDate) &&
+      dueDate < todayEAT() &&
+      !resolvedStatuses.has(status),
+    )
+  );
 }
 
 function sortableValue(value: DemoRecord[keyof DemoRecord]) {
@@ -2784,7 +3229,6 @@ function projectLinkedGroups(project: DemoRecord) {
     { key: "quotations", label: "Quotations" },
     { key: "customer-orders", label: "Customer purchase orders" },
     { key: "invoices", label: "Customer invoices" },
-    { key: "receipts", label: "Customer receipts" },
     { key: "supplier-invoices", label: "Supplier invoices" },
     { key: "lpos", label: "Supplier LPOs" },
     { key: "payment-vouchers", label: "Payment vouchers" },
@@ -2795,15 +3239,22 @@ function projectLinkedGroups(project: DemoRecord) {
   ];
   return definitions.map((definition) => ({
     ...definition,
-    records: getDemoRecords(definition.key).filter(
-      (record) =>
-        (!record.archived && record.project === project.title) ||
+    records: getDemoRecords(definition.key).filter((record) => {
+      if (record.archived) return false;
+      if (
+        record.project === project.title ||
         record.project === project.reference ||
-        record.counterparty === project.title ||
-        (definition.key === "documents" &&
-          (record.counterparty.includes(project.title) ||
-            record.counterparty.includes(project.reference))),
-    ),
+        record.counterparty === project.title
+      ) {
+        return true;
+      }
+      if (definition.key !== "documents") return false;
+      const documentProjectReferences = record.counterparty.split("·").map((part) => part.trim());
+      return (
+        documentProjectReferences.includes(project.title) ||
+        documentProjectReferences.includes(project.reference)
+      );
+    }),
   }));
 }
 
@@ -2816,21 +3267,609 @@ function Summary({ label, value }: { label: string; value: string }) {
   );
 }
 
-function DetailList({ items }: { items: { key?: string; label: string; value: ReactNode }[] }) {
+function HistoryEntry({
+  action,
+  actor,
+  at,
+  details,
+  reason,
+  context,
+  moduleKey,
+}: {
+  action: string;
+  actor: string;
+  at: string;
+  details?: string | undefined;
+  reason?: string | undefined;
+  context?: string | undefined;
+  moduleKey: string;
+}) {
+  const changes = details ? parseHistoryChanges(details, moduleKey) : [];
   return (
-    <dl className="divide-y rounded-md border bg-card px-4">
-      {items.map((item) => (
-        <div
-          key={item.key ?? item.label}
-          className="grid min-w-0 gap-1 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4"
-        >
-          <dt className="text-xs text-muted-foreground">{item.label}</dt>
-          <dd className="min-w-0 break-words whitespace-pre-wrap text-sm font-medium">
-            {item.value}
-          </dd>
+    <li className="rounded-lg border bg-background p-3 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold">{action}</p>
+          {context && <p className="mt-0.5 truncate text-xs text-muted-foreground">{context}</p>}
+        </div>
+        <time className="shrink-0 text-xs tabular text-muted-foreground" dateTime={at}>
+          {formatDateTime(at)}
+        </time>
+      </div>
+      {changes.length > 0 ? (
+        <dl className="mt-3 space-y-2 border-t pt-2">
+          {changes.map((change, index) => (
+            <div
+              key={`${change.label}-${index}`}
+              className="grid gap-1 sm:grid-cols-[minmax(7rem,0.65fr)_minmax(0,1.35fr)] sm:gap-3"
+            >
+              <dt className="text-xs font-medium text-muted-foreground">{change.label}</dt>
+              <dd className="min-w-0 text-xs">
+                <span className="break-words whitespace-pre-wrap">{change.before}</span>
+                <span className="mx-1.5 text-muted-foreground" aria-label="changed to">
+                  →
+                </span>
+                <span className="break-words whitespace-pre-wrap font-medium">{change.after}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        details && <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">{details}</p>
+      )}
+      {reason && <p className="mt-2 text-xs text-muted-foreground">Reason: {reason}</p>}
+      <p className="mt-2 text-xs text-muted-foreground">{actor}</p>
+    </li>
+  );
+}
+
+function parseHistoryChanges(details: string, moduleKey: string) {
+  const fieldLabels = new Map(
+    (DEMO_MODULES.find((item) => item.key === moduleKey)?.fields ?? []).map((field) => [
+      field.key,
+      field.label,
+    ]),
+  );
+  const segments = details.split(/; (?=[\w.[\]-]+: )/);
+  const changes = segments.flatMap((segment) => {
+    const match = /^([^:]+): (.*?) → (.*)$/s.exec(segment);
+    if (!match) return [];
+    const [, key, before = "", after = ""] = match;
+    if (key === undefined) return [];
+    return [
+      {
+        label:
+          fieldLabels.get(key) ??
+          key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (letter) => letter.toUpperCase()),
+        before: formatHistoryValue(key, before),
+        after: formatHistoryValue(key, after),
+      },
+    ];
+  });
+  return changes;
+}
+
+function formatHistoryValue(key: string, value: string) {
+  if (value === "—" || !value.trim()) return value || "—";
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed) && !isHistoryObject(parsed)) return value;
+    if (key === "termsConditions") {
+      return (
+        (Array.isArray(parsed) ? parsed : [parsed])
+          .flatMap((entry) => {
+            if (!isHistoryObject(entry)) return [];
+            const term = entry;
+            const title = String(term["title"] ?? "").trim();
+            const content = String(term["value"] ?? "").trim();
+            return [title ? `${title}${content ? `: ${content}` : ""}` : content].filter(Boolean);
+          })
+          .join(" · ") || "No terms"
+      );
+    }
+    if (key === "lineItems") {
+      return (
+        (Array.isArray(parsed) ? parsed : [parsed])
+          .flatMap((entry) => {
+            if (!isHistoryObject(entry)) return [];
+            const line = entry;
+            const description = String(line["description"] ?? "").trim();
+            if (!description) return [];
+            return [
+              line["type"] === "heading"
+                ? description
+                : `${description} (Qty ${String(line["quantity"] ?? "1")}${line["unitPrice"] ? ` · ${String(line["unitPrice"])} each` : ""})`,
+            ];
+          })
+          .join(" · ") || "No items"
+      );
+    }
+    return Array.isArray(parsed)
+      ? parsed.map(formatHistoryEntry).filter(Boolean).join(" · ") || "No entries"
+      : formatHistoryEntry(parsed);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return value;
+  }
+}
+
+function isHistoryObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function formatHistoryEntry(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "";
+  if (!isHistoryObject(value)) {
+    return Array.isArray(value)
+      ? value.map(formatHistoryEntry).filter(Boolean).join(", ")
+      : String(value);
+  }
+  return Object.entries(value)
+    .filter(([, entry]) => entry !== null && entry !== undefined && entry !== "")
+    .map(([key, entry]) => {
+      const label = key
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .replace(/^./, (letter) => letter.toUpperCase());
+      const formatted = formatHistoryEntry(entry);
+      return formatted ? `${label}: ${formatted}` : "";
+    })
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function DetailList({
+  module,
+  record,
+  onSaveField,
+  items,
+}: {
+  module?: DemoModule;
+  record?: DemoRecord;
+  onSaveField?: (values: Partial<DemoRecord>) => void;
+  items: { key?: string; label: string; value: ReactNode; editable?: boolean; field?: DemoField }[];
+}) {
+  return (
+    <section className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
+      <div className="flex items-center justify-between border-b px-5 py-4">
+        <div>
+          <h2 className="text-sm font-semibold">Details</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Click the edit icon to update each value.
+          </p>
+        </div>
+      </div>
+      <dl className="divide-y">
+        {items.map((item) => {
+          const field = item.field;
+          let value: ReactNode = (
+            <div className="break-words whitespace-pre-wrap">{item.value}</div>
+          );
+          if (record && module && onSaveField && field) {
+            if (item.key === "termsConditions") {
+              value = (
+                <EditableTermsConditions
+                  value={String(record[field.key] ?? "")}
+                  onSave={(next) => onSaveField({ [field.key]: next })}
+                />
+              );
+            } else if (item.key === "lineItems") {
+              value = (
+                <EditableLineItems
+                  record={record}
+                  module={module}
+                  onSave={onSaveField}
+                  display={item.value}
+                />
+              );
+            } else {
+              value = (
+                <EditableDetailValue
+                  module={module}
+                  field={field}
+                  value={String(record[field.key] ?? "")}
+                  display={item.value}
+                  editable={item.editable ?? false}
+                  onSave={(next) => onSaveField({ [field.key]: next })}
+                />
+              );
+            }
+          }
+          return (
+            <div
+              key={item.key ?? item.label}
+              className="group grid min-w-0 gap-2 px-5 py-4 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.7fr)] sm:gap-5"
+            >
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {item.label}
+              </dt>
+              <dd className="min-w-0 text-sm font-medium">{value}</dd>
+            </div>
+          );
+        })}
+      </dl>
+    </section>
+  );
+}
+
+type DetailTerm = { title: string; value: string };
+
+function readDetailTerms(value: string): DetailTerm[] {
+  if (!value.trim()) return [{ title: "", value: "" }];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) {
+      const terms = parsed.flatMap((item): DetailTerm[] => {
+        if (typeof item === "string") return [{ title: item, value: "" }];
+        if (!item || typeof item !== "object") return [];
+        const term = item as Record<string, unknown>;
+        return [
+          {
+            title: String(term["title"] ?? term["name"] ?? ""),
+            value: String(term["value"] ?? term["description"] ?? ""),
+          },
+        ];
+      });
+      if (terms.length) return terms;
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  return value
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((title) => ({ title, value: "" }));
+}
+
+function EditableTermsConditions({
+  value,
+  onSave,
+}: {
+  value: string;
+  onSave: (value: string) => void;
+}) {
+  const sourceTerms = readDetailTerms(value);
+  const [editing, setEditing] = useState(false);
+  const [terms, setTerms] = useState(sourceTerms);
+  useEffect(() => setTerms(readDetailTerms(value)), [value]);
+
+  const save = (next: DetailTerm[]) => {
+    setTerms(next);
+    onSave(JSON.stringify(next));
+  };
+
+  if (!editing) {
+    return (
+      <div className="space-y-2">
+        <div className="flex justify-end">
+          <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(true)}>
+            <Pencil /> Edit terms
+          </Button>
+        </div>
+        {sourceTerms.map((term, index) =>
+          term.title || term.value ? (
+            <div key={`${term.title}-${index}`} className="rounded-md border px-3 py-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {term.title || `Term ${index + 1}`}
+              </p>
+              {term.value && (
+                <p className="mt-1 whitespace-pre-wrap text-sm font-medium">{term.value}</p>
+              )}
+            </div>
+          ) : null,
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {terms.map((term, index) => (
+        <div key={index} className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
+          <Input
+            value={term.title}
+            placeholder="Title, e.g. Validity"
+            aria-label={`Term ${index + 1} title`}
+            onChange={(event) =>
+              save(
+                terms.map((item, itemIndex) =>
+                  itemIndex === index ? { ...item, title: event.target.value } : item,
+                ),
+              )
+            }
+          />
+          <Textarea
+            rows={2}
+            value={term.value}
+            placeholder="Value or description"
+            aria-label={`Term ${index + 1} value`}
+            onChange={(event) =>
+              save(
+                terms.map((item, itemIndex) =>
+                  itemIndex === index ? { ...item, value: event.target.value } : item,
+                ),
+              )
+            }
+          />
         </div>
       ))}
-    </dl>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => save([...terms, { title: "", value: "" }])}
+        >
+          <Plus /> Add term
+        </Button>
+        <Button type="button" size="sm" onClick={() => setEditing(false)}>
+          <Check /> Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function EditableDetailValue({
+  module,
+  field,
+  value,
+  display,
+  editable,
+  onSave,
+}: {
+  module: DemoModule;
+  field: DemoField;
+  value: string;
+  display: ReactNode;
+  editable: boolean;
+  onSave: (value: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+
+  if (!editing) {
+    return (
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0 break-words whitespace-pre-wrap">{display}</div>
+        {editable && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0 opacity-60 group-hover:opacity-100"
+            aria-label={`Edit ${field.label}`}
+            onClick={() => setEditing(true)}
+          >
+            <Pencil />
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  const save = () => {
+    onSave(draft);
+    setEditing(false);
+  };
+  const activeUsers = getDemoRecords("users")
+    .filter((user) => !user.archived && String(user.status ?? "Active") === "Active")
+    .map((user) => String(user.title ?? user["name"] ?? "").trim())
+    .filter(Boolean);
+  const dropdownOptions =
+    field.key === "status"
+      ? module.statuses
+      : ["owner", "responsiblePerson"].includes(field.key) ||
+          /responsible person/i.test(field.label)
+        ? activeUsers
+        : field.key === "currency"
+          ? field.options?.length
+            ? field.options
+            : ["UGX", "USD", "EUR", "KES"]
+          : field.type === "select"
+            ? (field.options ?? [])
+            : null;
+
+  return (
+    <div className="flex items-start gap-2">
+      {dropdownOptions ? (
+        <NativeSelect
+          aria-label={field.label}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          className="h-9 flex-1"
+        >
+          {!dropdownOptions.includes(draft) && draft && <option value={draft}>{draft}</option>}
+          {dropdownOptions.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </NativeSelect>
+      ) : field.type === "textarea" ? (
+        <Textarea
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          className="min-h-24"
+        />
+      ) : (
+        <Input
+          type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      )}
+      <Button type="button" size="icon" variant="outline" aria-label="Save" onClick={save}>
+        <Check />
+      </Button>
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        aria-label="Cancel"
+        onClick={() => {
+          setDraft(value);
+          setEditing(false);
+        }}
+      >
+        <X />
+      </Button>
+    </div>
+  );
+}
+
+function EditableLineItems({
+  record,
+  module,
+  onSave,
+  display,
+}: {
+  record: DemoRecord;
+  module: DemoModule;
+  onSave: (values: Partial<DemoRecord>) => void;
+  display: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const sourceRows = readEditableLineItems(String(record["lineItems"] ?? ""));
+  const [rows, setRows] = useState(sourceRows);
+  const lineItemsValue = String(record["lineItems"] ?? "");
+  useEffect(() => {
+    if (!editing) setRows(readEditableLineItems(lineItemsValue));
+  }, [lineItemsValue, editing]);
+  const saveRows = (next: EditableLineItem[]) => {
+    setRows(next);
+    const taxRate = Number(record["taxRate"] || 0);
+    const values: Partial<DemoRecord> = {
+      lineItems: JSON.stringify(
+        next.map(({ type, modelPartNumber, description, quantity, unitPrice }) => ({
+          type,
+          modelPartNumber,
+          description,
+          quantity,
+          unitPrice,
+        })),
+      ),
+      amount: lineItemsTotal(next, taxRate),
+    };
+    if (module.key === "invoices") values["outstandingBalance"] = values.amount ?? 0;
+    onSave(values);
+  };
+
+  if (!editing) {
+    return (
+      <div>
+        <div className="mb-2 flex justify-end">
+          <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(true)}>
+            <Pencil /> Edit items
+          </Button>
+        </div>
+        {display}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {rows.map((row, index) =>
+        row.type === "heading" ? (
+          <div
+            key={index}
+            className="grid gap-2 rounded-md border-l-4 border-emerald-600 bg-emerald-50 p-3 dark:bg-emerald-950/30"
+          >
+            <Input
+              value={row.description}
+              aria-label="Title row"
+              onChange={(event) => {
+                const next = rows.map((item, itemIndex) =>
+                  itemIndex === index ? { ...item, description: event.target.value } : item,
+                );
+                saveRows(next);
+              }}
+            />
+          </div>
+        ) : (
+          <div
+            key={index}
+            className="grid gap-2 rounded-md border bg-background p-3 sm:grid-cols-[0.8fr_2fr_0.55fr_0.8fr]"
+          >
+            <Input
+              value={row.modelPartNumber ?? ""}
+              aria-label="Model or part number"
+              placeholder="Part no."
+              onChange={(event) =>
+                saveRows(
+                  rows.map((item, itemIndex) =>
+                    itemIndex === index ? { ...item, modelPartNumber: event.target.value } : item,
+                  ),
+                )
+              }
+            />
+            <Input
+              value={row.description}
+              aria-label="Item description"
+              placeholder="Description"
+              onChange={(event) =>
+                saveRows(
+                  rows.map((item, itemIndex) =>
+                    itemIndex === index ? { ...item, description: event.target.value } : item,
+                  ),
+                )
+              }
+            />
+            <Input
+              type="number"
+              value={row.quantity}
+              aria-label="Quantity"
+              onChange={(event) =>
+                saveRows(
+                  rows.map((item, itemIndex) =>
+                    itemIndex === index ? { ...item, quantity: event.target.value } : item,
+                  ),
+                )
+              }
+            />
+            <Input
+              type="number"
+              value={row.unitPrice}
+              aria-label="Unit price"
+              placeholder="Unit price"
+              onChange={(event) =>
+                saveRows(
+                  rows.map((item, itemIndex) =>
+                    itemIndex === index ? { ...item, unitPrice: event.target.value } : item,
+                  ),
+                )
+              }
+            />
+          </div>
+        ),
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          saveRows([...rows, { type: "item", description: "", quantity: "1", unitPrice: "" }])
+        }
+      >
+        <Plus /> Add line item
+      </Button>{" "}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          saveRows([...rows, { type: "heading", description: "", quantity: "", unitPrice: "" }])
+        }
+      >
+        <Plus /> Add title row
+      </Button>
+      <div className="pt-2">
+        <Button type="button" size="sm" onClick={() => setEditing(false)}>
+          <Check /> Done
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -2850,6 +3889,27 @@ function formatRecordField(
         currency={String(record.currency || "UGX")}
         showTotal={showLineItemTotal}
       />
+    );
+  }
+  if (field.key === "termsConditions") {
+    const terms = readDetailTerms(String(record[field.key] ?? ""));
+    return terms.some((term) => term.title || term.value) ? (
+      <div className="space-y-2">
+        {terms.map((term, index) =>
+          term.title || term.value ? (
+            <div key={`${term.title}-${index}`} className="rounded-md border px-3 py-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {term.title || `Term ${index + 1}`}
+              </p>
+              {term.value && (
+                <p className="mt-1 whitespace-pre-wrap text-sm font-medium">{term.value}</p>
+              )}
+            </div>
+          ) : null,
+        )}
+      </div>
+    ) : (
+      "—"
     );
   }
   if (field.key === "amount") {

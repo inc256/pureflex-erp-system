@@ -43,32 +43,34 @@ export function GlobalSearch() {
 
   const results =
     open && q.length >= 2
-      ? DEMO_MODULES.map((module) => ({
-          label: module.title,
-          icon:
-            module.key === "customers"
-              ? Building2
-              : module.key === "suppliers"
-                ? Truck
-                : module.key === "issues"
-                  ? TriangleAlert
-                  : FolderKanban,
-          hits: getDemoRecords(module.key)
-            .filter((record) => !record.archived)
-            .filter((record) =>
-              [record.title, record.reference, record.counterparty, record.description]
-                .join(" ")
-                .toLowerCase()
-                .includes(q),
-            )
-            .slice(0, 5)
-            .map((record) => ({
-              id: record.id,
-              label: record.title,
-              sub: record.reference,
-              to: `/${module.key}`,
-            })),
-        })).filter((group) => group.hits.length)
+      ? DEMO_MODULES.filter((module) => module.key !== "receipts")
+          .map((module) => ({
+            label: module.title,
+            icon:
+              module.key === "customers"
+                ? Building2
+                : module.key === "suppliers"
+                  ? Truck
+                  : module.key === "issues"
+                    ? TriangleAlert
+                    : FolderKanban,
+            hits: getDemoRecords(module.key)
+              .filter((record) => !record.archived)
+              .filter((record) =>
+                [record.title, record.reference, record.counterparty, record.description]
+                  .join(" ")
+                  .toLowerCase()
+                  .includes(q),
+              )
+              .slice(0, 5)
+              .map((record) => ({
+                id: record.id,
+                label: record.title,
+                sub: record.reference,
+                to: `/${module.key}`,
+              })),
+          }))
+          .filter((group) => group.hits.length)
       : [];
 
   const pages = term.trim()

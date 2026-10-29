@@ -56,7 +56,7 @@ export const NOTIFICATION_CATEGORIES = [
   {
     key: "issue",
     label: "Project issues",
-    description: "Assigned to you, severity raised, or resolved",
+    description: "Assigned to you or resolved",
   },
   {
     key: "deadline",

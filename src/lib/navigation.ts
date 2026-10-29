@@ -4,7 +4,6 @@ import {
   FolderKanban,
   FileText,
   Receipt,
-  Wallet,
   ShoppingCart,
   Banknote,
   PackageCheck,
@@ -44,7 +43,6 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Transactions",
     items: [
       { title: "Customer Invoices", url: "/invoices", icon: Receipt, status: "demo" },
-      { title: "Customer Receipts", url: "/receipts", icon: Wallet, status: "demo" },
       { title: "Supplier LPOs", url: "/lpos", icon: ShoppingCart, status: "demo" },
       { title: "Payment Vouchers", url: "/payment-vouchers", icon: Banknote, status: "demo" },
       { title: "Delivery Notes", url: "/deliveries", icon: PackageCheck, status: "demo" },

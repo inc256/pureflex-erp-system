@@ -1,5 +1,5 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import {
   BanknoteArrowDown,
   BanknoteArrowUp,
@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useDemoRecords, type DemoRecord } from "@/lib/demo-store";
+import { closeOverdueProjects, useDemoRecords, type DemoRecord } from "@/lib/demo-store";
 import { formatDate, formatMoney, todayEAT } from "@/lib/format";
 
 export const Route = createFileRoute("/dashboard")({
@@ -26,7 +26,13 @@ export const Route = createFileRoute("/dashboard")({
 
 function DashboardPage() {
   const router = useRouter();
-  const projects = useDemoRecords("projects").filter((row) => !row.archived);
+  const projectRecords = useDemoRecords("projects");
+  useEffect(() => {
+    closeOverdueProjects(todayEAT());
+    const timer = window.setInterval(() => closeOverdueProjects(todayEAT()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [projectRecords]);
+  const projects = projectRecords.filter((row) => !row.archived);
   const invoices = useDemoRecords("invoices").filter(
     (row) => !row.archived && !["Draft", "Awaiting review", "Voided"].includes(row.status),
   );
@@ -88,14 +94,15 @@ function DashboardPage() {
             </p>
           </div>
         </div>
-        <div className="grid min-w-0 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+        <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <MetricCard
             icon={<BriefcaseBusiness aria-hidden="true" />}
             label="Active projects"
             value={String(
-              projects.filter((row) => !["Completed", "Cancelled"].includes(row.status)).length,
+              projects.filter((row) => !["Completed", "Closed", "Cancelled"].includes(row.status))
+                .length,
             )}
-            detail={`${bidClosed.length} bids closed · ${upcoming} upcoming`}
+            detail={`${bidClosed.length} projects closed · ${upcoming} upcoming`}
             tone={bidClosed.length ? "warning" : "default"}
             onClick={() => router.history.push("/projects")}
           />
@@ -116,7 +123,7 @@ function DashboardPage() {
         </div>
       </section>
 
-      <section aria-labelledby="overview-work" className="mt-8 space-y-3">
+      <section aria-labelledby="overview-work" className="mt-6 space-y-3">
         <div>
           <h2 id="overview-work" className="text-sm font-semibold">
             Delivery and issues
@@ -125,7 +132,7 @@ function DashboardPage() {
             Keep track of deadlines and active project blockers
           </p>
         </div>
-        <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+        <div className="grid min-w-0 items-stretch gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(20rem,1fr)]">
           <div className="min-w-0">{widgetMap.delivery}</div>
           <div className="min-w-0">{widgetMap.issues}</div>
         </div>
@@ -192,11 +199,11 @@ function DeliveryWidget({
           <CardTitle className="flex items-center gap-2 text-base">
             <CalendarClock className="size-4" /> Project delivery
           </CardTitle>
-          <CardDescription>Upcoming and bid-closed deadlines</CardDescription>
+          <CardDescription>Upcoming and closed project deadlines</CardDescription>
         </div>
         {bidClosedCount > 0 && (
           <StatusBadge
-            label={`${bidClosedCount} bid${bidClosedCount === 1 ? "" : "s"} closed`}
+            label={`${bidClosedCount} project${bidClosedCount === 1 ? "" : "s"} closed`}
             tone="danger"
           />
         )}
@@ -209,7 +216,11 @@ function DeliveryWidget({
             <button
               key={row.id}
               onClick={onOpen}
-              className="flex w-full items-center justify-between gap-3 rounded-md border p-3 text-left hover:bg-muted/50"
+              className={`flex w-full items-center justify-between gap-3 rounded-md border p-3 text-left transition-colors ${
+                row.status === "Closed"
+                  ? "border-destructive/40 bg-destructive/5 hover:bg-destructive/10"
+                  : "hover:bg-muted/50"
+              }`}
             >
               <span className="min-w-0">
                 <span className="block truncate text-sm font-medium">{row.title}</span>
@@ -219,8 +230,14 @@ function DeliveryWidget({
               </span>
               <span className="shrink-0 text-right">
                 <span className="block text-sm tabular">{formatDate(row.dueDate)}</span>
-                <span className="text-xs text-muted-foreground">
-                  {row.dueDate <= todayEAT() ? "Bid closed" : row.status}
+                <span
+                  className={`text-xs ${
+                    row.status === "Closed"
+                      ? "font-semibold text-destructive"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {row.status === "Closed" ? "Closed" : row.status}
                 </span>
               </span>
             </button>
@@ -292,7 +309,7 @@ function RecordWidget({
 
 function sumMoney(rows: DemoRecord[]) {
   const totalUGX = rows.reduce((sum, row) => {
-    const rate = row.currency === "UGX" ? 1 : Number(row.exchangeRate || 0);
+    const rate = row.currency === "UGX" ? 1 : Number(row["exchangeRate"] || 0);
     return sum + Number(row.amount || 0) * rate;
   }, 0);
   return formatMoney(totalUGX, "UGX", 0);

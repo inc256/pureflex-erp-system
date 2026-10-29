@@ -180,7 +180,7 @@
   @media print {
     @page {
       size: A4;
-      margin: 8mm 8mm 18mm;
+      margin: 0;
     }
 
     body * {
@@ -205,9 +205,9 @@
 
     .transaction-print-sheet {
       position: static !important;
-      width: 194mm !important;
+      width: 210mm !important;
       max-width: none !important;
-      min-height: 271mm !important;
+      min-height: 0 !important;
       height: auto !important;
       overflow: visible !important;
       border: 0 !important;
@@ -215,43 +215,54 @@
       background: #fff !important;
       box-shadow: none !important;
       color: #202633 !important;
-      padding: 8mm !important;
+      padding: 12mm !important;
       font-size: 9pt !important;
-      line-height: 1.25 !important;
+      line-height: 1.18 !important;
       break-after: auto !important;
       page-break-after: auto !important;
     }
 
     .transaction-print-sheet {
-      display: flex !important;
-      flex-direction: column !important;
+      display: block !important;
     }
 
-    .transaction-print-sheet > * {
+    .transaction-print-sheet > header,
+    .transaction-print-sheet > section {
       break-inside: avoid-page;
+      page-break-inside: avoid;
     }
 
     .transaction-print-sheet table {
       min-width: 0 !important;
+      width: 100% !important;
+      border-collapse: collapse !important;
+      break-inside: auto;
+      page-break-inside: auto;
     }
 
     .transaction-print-sheet thead {
-      display: table-header-group;
+      display: table-header-group !important;
     }
 
     .transaction-print-sheet tr,
     .transaction-print-sheet img {
-      break-inside: avoid;
+      break-inside: avoid-page;
+      page-break-inside: avoid;
     }
 
-    .transaction-print-sheet > div,
-    .transaction-print-sheet > header,
-    .transaction-print-sheet > section {
-      margin-block: 0.5rem !important;
+    .transaction-print-sheet .transaction-lines {
+      display: block !important;
+      overflow: visible !important;
+      break-inside: auto !important;
+      page-break-inside: auto !important;
+    }
+
+    .transaction-print-sheet > * + * {
+      margin-top: 0.5rem !important;
     }
 
     .transaction-print-sheet > footer {
-      margin-top: auto !important;
+      margin-top: 5mm !important;
       break-inside: avoid-page;
     }
 
@@ -270,6 +281,12 @@
     color: var(--color-foreground);
     font-feature-settings: "tnum" 0;
   }
+}
+
+.app-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23626B78' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 0.75rem center;
+  background-repeat: no-repeat;
 }
 
 /* Tabular figures for amounts, references and dates */
@@ -313,7 +330,7 @@
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
-    padding: 16mm;
+    padding: 12mm;
     transform: scale(var(--transaction-preview-scale));
     transform-origin: top left;
   }

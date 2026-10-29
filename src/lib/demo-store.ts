@@ -32,7 +32,6 @@ export type DemoRecord = {
   owner: string;
   description: string;
   category: string;
-  severity: string;
   isRead: boolean;
   archived: boolean;
   createdAt: string;
@@ -101,12 +100,6 @@ const coreFields: DemoField[] = [
   { key: "status", label: "Status", type: "select", required: true },
   { key: "owner", label: "Responsible person" },
   { key: "category", label: "Category" },
-  {
-    key: "severity",
-    label: "Severity",
-    type: "select",
-    options: ["Low", "Medium", "High", "Critical"],
-  },
   { key: "description", label: "Notes", type: "textarea" },
 ];
 
@@ -130,7 +123,6 @@ const customerRecipientFields: DemoField[] = [
 ];
 
 const quotationAttentionFields: DemoField[] = [
-  { key: "attentionTitle", label: "Attention title", required: true },
   { key: "recipientLocation", label: "Attention location", required: true },
   { key: "recipientContact", label: "Attention contact", required: true },
   { key: "recipientEmail", label: "Attention email", type: "email", required: true },
@@ -287,7 +279,15 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "owner", label: "Lead" },
         { key: "amount", label: "Budget" },
       ],
-      statuses: ["Planning", "In progress", "At risk", "On hold", "Completed", "Cancelled"],
+      statuses: [
+        "Planning",
+        "In progress",
+        "At risk",
+        "On hold",
+        "Completed",
+        "Closed",
+        "Cancelled",
+      ],
       fields: [
         ...coreFields
           .map((field) => {
@@ -335,7 +335,7 @@ export const DEMO_MODULES: DemoModule[] = [
   moduleConfig(
     "issues",
     "Project Issues",
-    "Track project issues, severity, resolution notes and linked evidence.",
+    "Track project issues, resolution notes and linked evidence.",
     "ISS",
     {
       statuses: ["Open", "In progress", "Resolved", "Closed"],
@@ -353,7 +353,6 @@ export const DEMO_MODULES: DemoModule[] = [
           date: "2026-10-21",
           status: "Open",
           owner: "Daniel Kato",
-          severity: "High",
           description: "Supplier revised delivery date; confirm alternate stock.",
         },
         {
@@ -364,7 +363,6 @@ export const DEMO_MODULES: DemoModule[] = [
           date: "2026-10-17",
           status: "In progress",
           owner: "Grace Namusoke",
-          severity: "Medium",
           description: "Collect diagnostic logs during the next site visit.",
         },
       ],
@@ -525,6 +523,13 @@ export const DEMO_MODULES: DemoModule[] = [
         },
         transactionLineItemsField,
         documentTaxRateField,
+        {
+          key: "vatApplicable",
+          label: "VAT",
+          type: "select",
+          options: ["Applicable", "Not applicable"],
+        },
+        { key: "termsConditions", label: "Terms & Conditions", type: "textarea" },
       ],
       seeds: withPrefix("QUO").map(({ dueDate, ...record }) => ({
         ...record,
@@ -569,10 +574,12 @@ export const DEMO_MODULES: DemoModule[] = [
                   : field,
           ),
         ...customerRecipientFields,
+        { key: "procurementReference", label: "Proc. Ref. No." },
         transactionLineItemsField,
         { key: "quotation", label: "Source quotation", type: "select" },
         { key: "customerOrder", label: "Customer purchase order", type: "select" },
         { key: "paymentTerms", label: "Payment terms" },
+        { key: "termsConditions", label: "Terms & Conditions", type: "textarea" },
         { key: "discount", label: "Document discount", type: "number" },
         documentTaxRateField,
         { key: "exchangeRate", label: "Exchange rate to UGX", type: "readonly" },
@@ -639,7 +646,7 @@ export const DEMO_MODULES: DemoModule[] = [
       columns: defaultColumns.filter((column) => column.key !== "status"),
       fields: [
         ...coreFields.filter(
-          (field) => !["category", "severity", "dueDate", "amount", "status"].includes(field.key),
+          (field) => !["category", "dueDate", "amount", "status"].includes(field.key),
         ),
         ...customerRecipientFields,
         transactionLineItemsField,
@@ -751,11 +758,16 @@ export const DEMO_MODULES: DemoModule[] = [
     {
       statuses: ["Draft", "Sent", "Partially received", "Received", "Closed", "Cancelled"],
       fields: [
-        ...coreFields.filter(
-          (field) => !["category", "amount", "owner", "severity"].includes(field.key),
-        ),
+        ...coreFields
+          .filter((field) => !["category", "amount"].includes(field.key))
+          .map((field) =>
+            field.key === "owner"
+              ? { ...field, type: "select" as const, label: "Responsible person" }
+              : field,
+          ),
         transactionLineItemsField,
         documentTaxRateField,
+        { key: "termsConditions", label: "Terms & Conditions", type: "textarea" },
         { key: "orderedQuantity", label: "Quantity ordered", type: "number" },
         { key: "receivedQuantity", label: "Quantity received", type: "number" },
         { key: "remainingQuantity", label: "Quantity remaining", type: "number" },
@@ -772,7 +784,7 @@ export const DEMO_MODULES: DemoModule[] = [
       statuses: ["Draft", "Awaiting review", "Approved", "Paid", "Rejected", "Void"],
       fields: [
         ...coreFields
-          .filter((field) => !["category", "severity"].includes(field.key))
+          .filter((field) => field.key !== "category")
           .map((field) =>
             field.key === "amount"
               ? { ...field, required: true }
@@ -851,7 +863,7 @@ export const DEMO_MODULES: DemoModule[] = [
       statuses: ["Planned", "In transit", "Partially delivered", "Delivered", "Cancelled"],
       fields: [
         ...coreFields
-          .filter((field) => !["category", "amount", "severity"].includes(field.key))
+          .filter((field) => !["category", "amount"].includes(field.key))
           .map((field) => (field.key === "owner" ? { ...field, type: "select" as const } : field)),
         ...customerRecipientFields,
         transactionLineItemsField,
@@ -984,7 +996,7 @@ export const DEMO_MODULES: DemoModule[] = [
           description: "Kampala HQ network upgrade is due on 05/11/2026.",
         },
         {
-          title: "High severity issue assigned",
+          title: "Issue assigned",
           category: "Issue",
           counterparty: "ISS-2026-018 · PRJ-2026-014",
           date: "2026-10-21",
@@ -1023,6 +1035,7 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "reference", label: "User ID" },
         { key: "title", label: "Full name", required: true },
         { key: "counterparty", label: "Email", type: "email", required: true },
+        { key: "jobTitle", label: "Job title", required: true },
         {
           key: "category",
           label: "Business role",
@@ -1031,7 +1044,7 @@ export const DEMO_MODULES: DemoModule[] = [
           options: ["Executive Manager", "Finance", "Technical", "System Administrator"],
         },
         { key: "department", label: "Department / team" },
-        { key: "phone", label: "Contact number" },
+        { key: "phone", label: "Contact number", required: true },
         { key: "responsibilities", label: "Responsibilities", type: "textarea" },
         { key: "permissions", label: "Access notes", type: "textarea" },
         {
@@ -1197,6 +1210,34 @@ export const DEMO_MODULES: DemoModule[] = [
           title: "Base currency",
           description: "UGX · Uganda Shilling",
           owner: "Base currency used for local demo summaries",
+          status: "Active",
+        },
+        {
+          category: "Finance",
+          title: "Bank account name",
+          description: "Pureflex Systems Integration Ltd",
+          owner: "Account name shown in document bank details",
+          status: "Active",
+        },
+        {
+          category: "Finance",
+          title: "A/C",
+          description: "310002224",
+          owner: "Account number shown in document bank details",
+          status: "Active",
+        },
+        {
+          category: "Finance",
+          title: "Branch",
+          description: "MAPEERA BRANCH",
+          owner: "Bank branch shown in document bank details",
+          status: "Active",
+        },
+        {
+          category: "Finance",
+          title: "SWIFT",
+          description: "CERBUGKA",
+          owner: "SWIFT code shown in document bank details",
           status: "Active",
         },
         {
@@ -1369,7 +1410,6 @@ function makeSeedRecord(module: DemoModule, seed: Partial<DemoRecord>, index: nu
     owner: seed.owner ?? "Miriam Atim",
     description: seed.description ?? "",
     category: seed.category ?? "",
-    severity: seed.severity ?? "",
     isRead: seed.isRead ?? true,
     archived: false,
     createdAt: now,
@@ -1415,15 +1455,25 @@ function loadStoredState() {
     const storedModules = Object.fromEntries(
       Object.entries(storedState).filter(([moduleKey]) => moduleKey !== "approvals"),
     ) as Record<string, DemoRecord[]>;
+    const bankSettingTitleMap: Record<string, string> = {
+      "Bank account number": "A/C",
+      "Bank branch": "Branch",
+      "Bank SWIFT code": "SWIFT",
+    };
     const storedSettings = Array.isArray(storedState.settings)
-      ? storedState.settings.filter(
-          (setting) =>
-            ![
-              "Project reference format",
-              "Customer invoice format",
-              "Invoice review threshold",
-            ].includes(setting.title) && setting.category !== "Approvals",
-        )
+      ? storedState.settings
+          .map((setting) => ({
+            ...setting,
+            title: bankSettingTitleMap[setting.title] ?? setting.title,
+          }))
+          .filter(
+            (setting) =>
+              ![
+                "Project reference format",
+                "Customer invoice format",
+                "Invoice review threshold",
+              ].includes(setting.title) && setting.category !== "Approvals",
+          )
       : [];
     recordsByModule = {
       ...initialState,
@@ -1678,6 +1728,19 @@ export function getDemoRecords(moduleKey: string) {
   return recordsByModule[moduleKey] ?? [];
 }
 
+export function closeOverdueProjects(today: string) {
+  const overdueProjects = getDemoRecords("projects").filter(
+    (project) =>
+      !project.archived &&
+      project.dueDate &&
+      project.dueDate.slice(0, 10) <= today &&
+      !["completed", "closed", "cancelled"].includes(project.status.toLowerCase()),
+  );
+  return overdueProjects.map((project) =>
+    saveDemoRecord("projects", { status: "Closed" }, project.id),
+  );
+}
+
 export function getExchangeRateToUGX(
   currency: string,
   settings: DemoRecord[] = getDemoRecords("settings"),
@@ -1770,7 +1833,8 @@ export function saveDemoRecord(
           details: Object.entries(values)
             .filter(([key, value]) => previous[key] !== value)
             .map(
-              ([key, value]) => `${key}: ${String(previous[key] ?? "—")} → ${String(value ?? "—")}`,
+              ([key, value]) =>
+                `${key}: ${formatHistoryValue(previous[key])} → ${formatHistoryValue(value)}`,
             )
             .join("; "),
         }
@@ -1808,24 +1872,20 @@ export function saveDemoRecord(
         now,
       );
     }
-    const severityOrder = ["Low", "Medium", "High", "Critical"];
-    if (
-      values.severity &&
-      severityOrder.indexOf(String(values.severity)) > severityOrder.indexOf(previous.severity)
-    ) {
-      appendIssueNotification(
-        "Issue severity raised",
-        `${next.title} severity is now ${String(values.severity)}.`,
-        next,
-        now,
-      );
-    }
     if (values.status === "Resolved" && previous.status !== "Resolved") {
       appendIssueNotification("Project issue resolved", `${next.title} was resolved.`, next, now);
     }
   }
   persistAndNotify();
   return next;
+}
+
+function formatHistoryValue(value: unknown) {
+  if (value === undefined || value === null || value === "") return "—";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return JSON.stringify(value);
 }
 
 export function archiveDemoRecord(moduleKey: string, id: string, archived = true, reason?: string) {

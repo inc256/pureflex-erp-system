@@ -128,6 +128,19 @@ const quotationAttentionFields: DemoField[] = [
   { key: "recipientEmail", label: "Attention email", type: "email", required: true },
 ];
 
+const transactionDocumentModuleKeys = new Set([
+  "invoices",
+  "quotations",
+  "lpos",
+  "customer-orders",
+  "receipts",
+  "supplier-invoices",
+  "payment-vouchers",
+  "credit-notes",
+  "refunds",
+  "deliveries",
+]);
+
 const REFERENCE_FORMAT_MODULES = [
   ["projects", "Project"],
   ["issues", "Issue"],
@@ -139,7 +152,7 @@ const REFERENCE_FORMAT_MODULES = [
   ["receipts", "Receipt"],
   ["credit-notes", "Credit note"],
   ["supplier-invoices", "Supplier invoice"],
-  ["lpos", "Supplier LPO"],
+  ["lpos", "LPO / PO"],
   ["payment-vouchers", "Payment voucher"],
   ["refunds", "Refund"],
   ["deliveries", "Delivery note"],
@@ -243,13 +256,21 @@ function moduleConfig(
   referencePrefix: string,
   options: Partial<Pick<DemoModule, "columns" | "fields" | "statuses" | "seeds" | "action">> = {},
 ): DemoModule {
+  const fields = options.fields ?? coreFields;
   return {
     key,
     title,
     description,
     referencePrefix,
     columns: options.columns ?? defaultColumns,
-    fields: options.fields ?? coreFields,
+    fields:
+      transactionDocumentModuleKeys.has(key) &&
+      !fields.some((field) => field.key === "useDigitalSignature")
+        ? [
+            ...fields,
+            { key: "useDigitalSignature", label: "Use digital signature", type: "checkbox" },
+          ]
+        : fields,
     statuses: options.statuses ?? [
       "Draft",
       "In progress",
@@ -311,6 +332,7 @@ export const DEMO_MODULES: DemoModule[] = [
             };
           })
           .filter((field) => !["category", "description"].includes(field.key)),
+        { key: "procurementReference", label: "Proc. Ref. No." },
         { key: "quotation", label: "Related quotation (optional)", type: "select" },
         {
           key: "scopeProgress",
@@ -576,8 +598,8 @@ export const DEMO_MODULES: DemoModule[] = [
         ...customerRecipientFields,
         { key: "procurementReference", label: "Proc. Ref. No." },
         transactionLineItemsField,
-        { key: "quotation", label: "Source quotation", type: "select" },
         { key: "customerOrder", label: "Customer purchase order", type: "select" },
+        { key: "lpo", label: "Linked LPO / PO", type: "select" },
         { key: "paymentTerms", label: "Payment terms" },
         { key: "termsConditions", label: "Terms & Conditions", type: "textarea" },
         { key: "discount", label: "Document discount", type: "number" },
@@ -752,18 +774,27 @@ export const DEMO_MODULES: DemoModule[] = [
   ),
   moduleConfig(
     "lpos",
-    "Supplier LPOs / Purchase Orders",
-    "Track ordered, received and remaining quantities and commitments.",
+    "LPO & PO",
+    "Create local purchase orders (LPO) or purchase orders (PO), then track quantities and commitments.",
     "LPO",
     {
       statuses: ["Draft", "Sent", "Partially received", "Received", "Closed", "Cancelled"],
       fields: [
+        {
+          key: "orderType",
+          label: "Order type",
+          type: "select",
+          options: ["LPO", "PO"],
+          required: true,
+        },
         ...coreFields
           .filter((field) => !["category", "amount"].includes(field.key))
           .map((field) =>
             field.key === "owner"
-              ? { ...field, type: "select" as const, label: "Responsible person" }
-              : field,
+              ? { ...field, type: "select" as const, label: "Authorised by" }
+              : field.key === "dueDate"
+                ? { ...field, label: "Due / required date" }
+                : field,
           ),
         transactionLineItemsField,
         documentTaxRateField,
@@ -866,6 +897,8 @@ export const DEMO_MODULES: DemoModule[] = [
           .filter((field) => !["category", "amount"].includes(field.key))
           .map((field) => (field.key === "owner" ? { ...field, type: "select" as const } : field)),
         ...customerRecipientFields,
+        { key: "procurementReference", label: "Proc. Ref. No." },
+        { key: "lpo", label: "Linked LPO / PO", type: "select" },
         transactionLineItemsField,
         documentTaxRateField,
         {
@@ -1202,7 +1235,7 @@ export const DEMO_MODULES: DemoModule[] = [
           category: "Company profile",
           title: "TIN",
           description: "",
-          owner: "Company tax identification number shown in document footers",
+          owner: "Company tax identification number shown below the logo on documents",
           status: "Active",
         },
         {
@@ -1576,7 +1609,7 @@ export function addProjectComment(
     ["invoices", "Customer invoice"],
     ["receipts", "Receipt"],
     ["supplier-invoices", "Supplier invoice"],
-    ["lpos", "Supplier LPO"],
+    ["lpos", "LPO & PO"],
     ["payment-vouchers", "Payment voucher"],
     ["credit-notes", "Credit note"],
     ["refunds", "Refund"],

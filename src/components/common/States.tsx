@@ -37,12 +37,12 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center"
+      className="flex flex-col items-center justify-center gap-2 rounded-xl border border-destructive/20 bg-danger-soft/40 px-6 py-12 text-center"
     >
-      <div className="rounded-full bg-danger-soft p-3 text-primary">
-        <AlertCircle className="size-5" />
+      <div className="rounded-full border border-destructive/15 bg-background p-3 text-destructive shadow-sm">
+        <AlertCircle className="size-5" aria-hidden="true" />
       </div>
-      <p className="text-sm font-medium">Could not load this information</p>
+      <p className="text-sm font-semibold text-foreground">Could not load this information</p>
       <p className="max-w-md text-sm text-muted-foreground">{errorMessage(error)}</p>
       {onRetry && (
         <Button variant="outline" size="sm" onClick={onRetry} className="mt-2">

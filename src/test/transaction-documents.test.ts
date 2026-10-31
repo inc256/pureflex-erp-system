@@ -24,9 +24,10 @@ describe("transaction document data", () => {
 
     const document = createTransactionDocument("invoices", invoice);
 
-    expect(document.title).toBe("Customer Invoice");
+    expect(document.title).toBe("Tax Invoice");
     expect(document.number).toBe("INV-2026-999");
     expect(document.counterparty).toBe("Acacia Health Group");
+    expect(document.metadata).not.toContainEqual({ label: "TIN", value: document.tin });
     expect(document.project).toBe("Kampala HQ network upgrade");
     expect(document.lines).toEqual([
       {
@@ -69,6 +70,44 @@ describe("transaction document data", () => {
     }
   });
 
+  it("creates purchase order documents without dates and hides quotation references on invoices", () => {
+    const purchaseOrder = saveDemoRecord("lpos", {
+      reference: "LPO-2026-900",
+      title: "Network switches",
+      orderType: "PO",
+      date: "2026-10-28",
+      dueDate: "2026-11-28",
+      status: "Draft",
+    });
+    const invoice = saveDemoRecord("invoices", {
+      reference: "INV-2026-900",
+      title: "Network switches",
+      quotation: "QUO-2026-007",
+      procurementReference: "PROC-2026-014",
+      date: "2026-10-28",
+      status: "Draft",
+    });
+
+    const purchaseOrderDocument = createTransactionDocument("lpos", purchaseOrder);
+    const invoiceDocument = createTransactionDocument("invoices", invoice);
+
+    expect(purchaseOrderDocument.title).toBe("Purchase Order");
+    expect(purchaseOrderDocument.dueDate).toBe("—");
+    expect(purchaseOrderDocument.metadata).not.toContainEqual(
+      expect.objectContaining({ label: "Document date" }),
+    );
+    expect(invoiceDocument.metadata).toContainEqual({
+      label: "Proc. Ref. No.",
+      value: "PROC-2026-014",
+    });
+    expect(invoiceDocument.metadata).not.toContainEqual(
+      expect.objectContaining({ label: "Quotation reference" }),
+    );
+    expect(invoiceDocument.metadata).not.toContainEqual(
+      expect.objectContaining({ label: "Document date" }),
+    );
+  });
+
   it("uses transaction-specific totals and adds sign-off fields where relevant", () => {
     const receipt = createTransactionDocument("receipts", getDemoRecords("receipts")[0]);
     const quotation = createTransactionDocument("quotations", getDemoRecords("quotations")[0]);
@@ -102,10 +141,11 @@ describe("transaction document data", () => {
   });
 
   it("uses quotation attention fields and includes customer details on other documents", () => {
-    const customer = getDemoRecords("customers").find(
+    const customerRecord = getDemoRecords("customers").find(
       (record) => record.title === "Lakeview Foods Ltd",
     );
-    if (!customer) throw new Error("Customer test data is unavailable.");
+    if (!customerRecord) throw new Error("Customer test data is unavailable.");
+    const customer = { ...customerRecord, taxNumber: "CLIENT-TIN-123" };
     const quotation = saveDemoRecord("quotations", {
       reference: "QUO-2026-994",
       title: "Monitoring deployment",
@@ -147,6 +187,7 @@ describe("transaction document data", () => {
       location: "Jinja",
       email: "isaac@lakeview.ug",
     });
+    expect(invoiceDocument.recipientTin).toBe("CLIENT-TIN-123");
   });
 
   it("labels a receipt's related invoice in its document metadata", () => {
@@ -251,14 +292,39 @@ describe("transaction document data", () => {
     expect(document.project).toBe("");
   });
 
-  it("uses configured company footer details and the responsible user's signature", () => {
+  it("uses configured company details and the opted-in responsible user's signature", () => {
     const invoice = getDemoRecords("invoices")[0];
     if (!invoice) throw new Error("Invoice test data is unavailable.");
+    const signedInvoice = { ...invoice, useDigitalSignature: true };
     const settings = getDemoRecords("settings").map((setting) => {
       if (setting.title === "TIN") return { ...setting, description: "TIN-123456" };
       if (setting.title === "Phone numbers") return { ...setting, description: "+256 700 000 000" };
       return setting;
     });
+    const users = getDemoRecords("users").map((user) =>
+      user.title === signedInvoice.owner
+        ? {
+            ...user,
+            digitalSignature:
+              "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=",
+          }
+        : user,
+    );
+
+    const document = createTransactionDocument("invoices", signedInvoice, { settings, users });
+
+    expect(document.tin).toBe("TIN-123456");
+    expect(document.footerDetails).toContain("Phone: +256 700 000 000");
+    expect(document.signatureDataUrl).toBe(
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=",
+    );
+    expect(document.signerName).toBe(signedInvoice.owner);
+    expect(document.useDigitalSignature).toBe(true);
+  });
+
+  it("leaves a signature line available when digital signatures are disabled", () => {
+    const invoice = getDemoRecords("invoices")[0];
+    if (!invoice) throw new Error("Invoice test data is unavailable.");
     const users = getDemoRecords("users").map((user) =>
       user.title === invoice.owner
         ? {
@@ -269,14 +335,15 @@ describe("transaction document data", () => {
         : user,
     );
 
-    const document = createTransactionDocument("invoices", invoice, { settings, users });
-
-    expect(document.tin).toBe("TIN-123456");
-    expect(document.footerDetails).toContain("Phone: +256 700 000 000");
-    expect(document.signatureDataUrl).toBe(
-      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=",
+    const document = createTransactionDocument(
+      "invoices",
+      { ...invoice, useDigitalSignature: false },
+      { users },
     );
+
+    expect(document.signatureDataUrl).toBe("");
     expect(document.signerName).toBe(invoice.owner);
+    expect(document.useDigitalSignature).toBe(false);
   });
 
   it("uses delivery reference and invoice-style address details", () => {

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { FileUp } from "lucide-react";
+import { CircleAlert, FileUp } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/common/FormField";
@@ -149,7 +149,11 @@ export function ImportCsvDialog({
             </DialogDescription>
           </DialogHeader>
           {error && (
-            <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-primary">
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-danger-soft/50 px-3 py-2.5 text-sm text-destructive"
+            >
+              <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               {error}
             </p>
           )}

@@ -24,8 +24,10 @@ export type TransactionDocumentModel = {
   signerEmail: string;
   signerPhone: string;
   signatureDataUrl: string;
+  useDigitalSignature: boolean;
   counterpartyLabel: string;
   counterparty: string;
+  recipientTin: string;
   attention: { title: string; contact: string; location: string; email: string } | null;
   project: string;
   currency: string;
@@ -78,7 +80,7 @@ const DOCUMENT_TITLES: Record<
   }
 > = {
   invoices: {
-    title: "Customer Invoice",
+    title: "Tax Invoice",
     counterpartyLabel: "Attention",
     amountLabel: "Amount due",
   },
@@ -280,16 +282,21 @@ export function createTransactionDocument(
     })
     .filter(Boolean);
   const dueDateValue =
-    moduleKey === "quotations" ? record["validityDate"] || record.dueDate : record.dueDate;
+    moduleKey === "lpos" && record["orderType"] === "PO"
+      ? ""
+      : moduleKey === "quotations"
+        ? record["validityDate"] || record.dueDate
+        : record.dueDate;
   const metadata = [
     ...(moduleKey === "deliveries" ? [{ label: "Ref", value: record.reference }] : []),
-    { label: "Document date", value: formatDate(record.date) },
     ...(record["procurementReference"]
-      ? [{ label: "Proc. Ref. No.", value: record["procurementReference"] }]
+      ? [{ label: "Proc. Ref. No.", value: String(record["procurementReference"]) }]
       : []),
-    ...(record["quotation"] ? [{ label: "Quotation reference", value: record["quotation"] }] : []),
+    ...(moduleKey !== "invoices" && record["quotation"]
+      ? [{ label: "Quotation reference", value: record["quotation"] }]
+      : []),
     ...(record["customerOrder"] ? [{ label: "Customer PO", value: record["customerOrder"] }] : []),
-    ...(record["lpo"] ? [{ label: "Supplier LPO", value: record["lpo"] }] : []),
+    ...(record["lpo"] ? [{ label: "LPO / PO reference", value: record["lpo"] }] : []),
     ...(record["supplierInvoiceNumber"]
       ? [{ label: "Supplier invoice no.", value: record["supplierInvoiceNumber"] }]
       : []),
@@ -349,20 +356,29 @@ export function createTransactionDocument(
     (user) => user.title === owner && user.status === "Active" && !user.archived,
   );
   const signature = String(signer?.["digitalSignature"] ?? "");
+  const supportsSignatureOption = TRANSACTION_DOCUMENT_MODULES.has(moduleKey);
+  const useDigitalSignature = supportsSignatureOption
+    ? record["useDigitalSignature"] === true
+    : true;
 
   return {
     companyName,
     tin,
     footerDetails,
-    title: config.title,
+    title: moduleKey === "lpos" && record["orderType"] === "PO" ? "Purchase Order" : config.title,
     number: record.reference,
     signerName: signer?.title || owner,
     signerTitle: signer?.jobTitle || signer?.category || signer?.department || "",
     signerEmail: signer?.counterparty || "",
     signerPhone: signer?.phone || "",
-    signatureDataUrl: /^data:image\/png;base64,iVBORw0KGgo/i.test(signature) ? signature : "",
+    signatureDataUrl:
+      useDigitalSignature && /^data:image\/png;base64,iVBORw0KGgo/i.test(signature)
+        ? signature
+        : "",
+    useDigitalSignature,
     counterpartyLabel: config.counterpartyLabel,
     counterparty: record.counterparty || record["recipient"] || "Not specified",
+    recipientTin: String(recipient?.["taxNumber"] || "").trim(),
     attention,
     project: record.project,
     currency,

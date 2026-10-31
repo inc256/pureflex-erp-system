@@ -342,18 +342,50 @@ describe("local demo workspace", () => {
     for (const item of [invoices, receipts, lpos, vouchers, deliveries]) {
       expect(item?.fields.some((field) => field.key === "category")).toBe(false);
     }
-    expect(invoices?.fields.find((field) => field.key === "quotation")?.type).toBe("select");
+    expect(invoices?.fields.some((field) => field.key === "quotation")).toBe(false);
     expect(invoices?.fields.find((field) => field.key === "customerOrder")?.type).toBe("select");
     expect(invoices?.fields.find((field) => field.key === "owner")).toMatchObject({
       label: "Responsible person",
       type: "select",
     });
+    expect(invoices?.fields.find((field) => field.key === "useDigitalSignature")).toMatchObject({
+      label: "Use digital signature",
+      type: "checkbox",
+    });
+    expect(lpos?.fields.find((field) => field.key === "owner")).toMatchObject({
+      label: "Authorised by",
+      type: "select",
+    });
+    expect(lpos?.fields.find((field) => field.key === "useDigitalSignature")?.type).toBe(
+      "checkbox",
+    );
     for (const item of [vouchers, deliveries]) {
       expect(item?.fields.find((field) => field.key === "owner")).toMatchObject({
         label: "Responsible person",
         type: "select",
       });
       expect(item?.fields.some((field) => field.key === "severity")).toBe(false);
+    }
+    expect(deliveries?.fields.find((field) => field.key === "useDigitalSignature")?.type).toBe(
+      "checkbox",
+    );
+    for (const key of [
+      "quotations",
+      "customer-orders",
+      "invoices",
+      "receipts",
+      "credit-notes",
+      "supplier-invoices",
+      "lpos",
+      "payment-vouchers",
+      "refunds",
+      "deliveries",
+    ]) {
+      expect(
+        DEMO_MODULES.find((item) => item.key === key)?.fields.find(
+          (field) => field.key === "useDigitalSignature",
+        ),
+      ).toMatchObject({ label: "Use digital signature", type: "checkbox" });
     }
     expect(invoices?.fields.find((field) => field.key === "outstandingBalance")?.type).toBe(
       "readonly",
@@ -399,8 +431,37 @@ describe("local demo workspace", () => {
     expect(lpos?.fields.some((field) => field.key === "severity")).toBe(false);
     expect(lpos?.fields.find((field) => field.key === "owner")).toMatchObject({
       type: "select",
-      label: "Responsible person",
+      label: "Authorised by",
     });
+  });
+
+  it("supports project procurement references and selecting an LPO or PO on invoices and deliveries", () => {
+    const module = (key: string) => DEMO_MODULES.find((item) => item.key === key);
+    const projects = module("projects");
+    const invoices = module("invoices");
+    const deliveries = module("deliveries");
+    const lpos = module("lpos");
+
+    expect(projects?.fields).toContainEqual(
+      expect.objectContaining({ key: "procurementReference", label: "Proc. Ref. No." }),
+    );
+    expect(invoices?.fields.some((field) => field.key === "quotation")).toBe(false);
+    for (const transaction of [invoices, deliveries]) {
+      expect(transaction?.fields).toContainEqual(
+        expect.objectContaining({ key: "procurementReference", label: "Proc. Ref. No." }),
+      );
+      expect(transaction?.fields).toContainEqual(
+        expect.objectContaining({ key: "lpo", label: "Linked LPO / PO", type: "select" }),
+      );
+    }
+    expect(lpos?.title).toBe("LPO & PO");
+    expect(lpos?.fields).toContainEqual(
+      expect.objectContaining({
+        key: "orderType",
+        type: "select",
+        options: ["LPO", "PO"],
+      }),
+    );
   });
 
   it("calculates receipt balance as invoice amount plus invoice outstanding less receipt total", () => {

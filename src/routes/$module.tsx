@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Trash2,
   Undo2,
+  CircleAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
@@ -30,6 +31,7 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import { LineItemsDisplay, TransactionDocument } from "@/components/common/TransactionDocument";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
@@ -102,6 +104,13 @@ const PAGE_DETAIL_MODULES = new Set([
   "deliveries",
   "documents",
 ]);
+const PROJECT_LINKED_DETAIL_MODULES = new Set([
+  ...PAGE_DETAIL_MODULES,
+  "issues",
+  "supplier-invoices",
+  "credit-notes",
+  "refunds",
+]);
 const SETTINGS_RATE_MODULES = new Set(["quotations", "invoices", "lpos"]);
 const CUSTOMER_DOCUMENT_MODULES = new Set([
   "quotations",
@@ -123,6 +132,41 @@ function customerRecipientValues(customer?: DemoRecord) {
     recipientEmail: String(customer?.owner || ""),
   };
 }
+
+function dateRangeMatches(value: string, range: string) {
+  const date = new Date(`${value}T00:00:00`);
+  if (!value || Number.isNaN(date.getTime())) return false;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const thisMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+  const thisYear = new Date(today.getFullYear(), 0, 1);
+  const lastYear = new Date(today.getFullYear() - 1, 0, 1);
+  const nextYear = new Date(today.getFullYear(), 0, 1);
+
+  switch (range) {
+    case "last-30-days": {
+      const start = new Date(today);
+      start.setDate(start.getDate() - 29);
+      return date >= start && date <= today;
+    }
+    case "this-month":
+      return date >= thisMonth && date <= today;
+    case "this-year":
+      return date >= thisYear && date <= today;
+    case "last-year":
+      return date >= lastYear && date < nextYear;
+    default:
+      return false;
+  }
+}
+
+const DATE_RANGE_OPTIONS = [
+  { value: "last-30-days", label: "Last 30 days" },
+  { value: "this-month", label: "This month" },
+  { value: "this-year", label: "This year" },
+  { value: "last-year", label: "Last year" },
+];
 
 function ModuleRoute() {
   const { module: moduleKey } = Route.useParams();
@@ -150,7 +194,9 @@ function ModulePage({ module }: { module: DemoModule }) {
   const selectedProject = selectedProjectId
     ? records.find((record) => record.id === selectedProjectId)
     : undefined;
-  const selectedRecordId = PAGE_DETAIL_MODULES.has(module.key) ? routeSearch.get("record") : null;
+  const selectedRecordId = PROJECT_LINKED_DETAIL_MODULES.has(module.key)
+    ? routeSearch.get("record")
+    : null;
   const selectedRecord = selectedRecordId
     ? records.find((record) => record.id === selectedRecordId)
     : undefined;
@@ -176,6 +222,23 @@ function ModulePage({ module }: { module: DemoModule }) {
             predicate: (row: DemoRecord, value: string) => row.status === value,
           },
         ]),
+    {
+      id: "date",
+      label: "Date",
+      options: DATE_RANGE_OPTIONS,
+      predicate: (row, value) => dateRangeMatches(String(row.date ?? ""), value),
+    },
+    ...(visibleRecords.some((row) => Boolean(row.dueDate))
+      ? [
+          {
+            id: "dueDate",
+            label: "Due date",
+            options: DATE_RANGE_OPTIONS,
+            predicate: (row: DemoRecord, value: string) =>
+              dateRangeMatches(String(row.dueDate ?? ""), value),
+          },
+        ]
+      : []),
   ];
   if (module.key !== "customers" && module.key !== "suppliers" && module.key !== "users") {
     const categories = [...new Set(visibleRecords.map((row) => row.category).filter(Boolean))];
@@ -514,7 +577,7 @@ function ModulePage({ module }: { module: DemoModule }) {
           toast.success("Project details updated.");
         }}
         onOpenLinked={(key, recordId) => {
-          const detailQuery = PAGE_DETAIL_MODULES.has(key)
+          const detailQuery = PROJECT_LINKED_DETAIL_MODULES.has(key)
             ? `?record=${encodeURIComponent(recordId)}&fromProject=${encodeURIComponent(selectedProjectId)}`
             : "";
           router.history.push(`/${key}${detailQuery}`);
@@ -523,7 +586,7 @@ function ModulePage({ module }: { module: DemoModule }) {
     );
   }
 
-  if (selectedRecordId && PAGE_DETAIL_MODULES.has(module.key)) {
+  if (selectedRecordId && PROJECT_LINKED_DETAIL_MODULES.has(module.key)) {
     return (
       <RecordDetailPage
         module={module}
@@ -1600,6 +1663,7 @@ function RecordFormDialog({
 }) {
   const open = creating || Boolean(record);
   const projects = useDemoRecords("projects").filter((project) => !project.archived);
+  const purchaseOrders = useDemoRecords("lpos").filter((order) => !order.archived);
   const customers = useDemoRecords("customers").filter((customer) => !customer.archived);
   const invoiceRecords = useDemoRecords("invoices");
   const invoices = useMemo(
@@ -1628,6 +1692,7 @@ function RecordFormDialog({
     "refunds",
   ]);
   const selectedProject = String(values.project ?? "");
+  const selectedPurchaseOrder = String(values["lpo"] ?? "");
   const selectedCustomer = String(values.counterparty ?? "");
   const selectedInvoice = String(values["invoiceAllocation"] ?? "");
   const availableProjects = projects.filter(
@@ -1654,6 +1719,23 @@ function RecordFormDialog({
       ? [[selectedProject, `${selectedProject} · inactive / archived`]]
       : []),
   ]);
+  const purchaseOrderOptions = [
+    ...purchaseOrders.map((order) => order.reference),
+    ...(selectedPurchaseOrder &&
+    !purchaseOrders.some((order) => order.reference === selectedPurchaseOrder)
+      ? [selectedPurchaseOrder]
+      : []),
+  ];
+  const purchaseOrderOptionLabels = Object.fromEntries([
+    ...purchaseOrders.map((order) => [
+      order.reference,
+      `${order.reference} · ${order["orderType"] || "LPO"} · ${order.title}`,
+    ]),
+    ...(selectedPurchaseOrder &&
+    !purchaseOrders.some((order) => order.reference === selectedPurchaseOrder)
+      ? [[selectedPurchaseOrder, `${selectedPurchaseOrder} · unavailable`]]
+      : []),
+  ]);
   const relatedInvoices = invoices;
   const invoiceOptions = [
     ...relatedInvoices.map((invoice) => invoice.reference),
@@ -1672,7 +1754,7 @@ function RecordFormDialog({
   ]);
   const quotationOptions = [
     ...sourceQuotations.map((quotation) => quotation.reference),
-    ...(["projects", "invoices"].includes(module.key) &&
+    ...(module.key === "projects" &&
     values["quotation"] &&
     !sourceQuotations.some((quotation) => quotation.reference === values["quotation"])
       ? [String(values["quotation"])]
@@ -1683,7 +1765,7 @@ function RecordFormDialog({
       quotation.reference,
       `${quotation.reference} · ${quotation.title}`,
     ]),
-    ...(["projects", "invoices"].includes(module.key) &&
+    ...(module.key === "projects" &&
     values["quotation"] &&
     !sourceQuotations.some((quotation) => quotation.reference === values["quotation"])
       ? [[String(values["quotation"]), `${values["quotation"]} · unavailable`]]
@@ -1760,6 +1842,18 @@ function RecordFormDialog({
         ...initial,
         exchangeRate: getExchangeRateToUGX(String(initial.currency || "UGX"), settings) ?? "",
       };
+    }
+    if (module.key === "lpos") {
+      initial = { ...initial, orderType: record?.["orderType"] || "LPO" };
+    }
+    if (["invoices", "deliveries"].includes(module.key) && initial.project) {
+      const project = projects.find((item) => item.title === initial.project);
+      if (project?.["procurementReference"] && !initial["procurementReference"]) {
+        initial = {
+          ...initial,
+          procurementReference: String(project["procurementReference"]),
+        };
+      }
     }
     if (module.key === "customers") {
       initial = {
@@ -1847,7 +1941,7 @@ function RecordFormDialog({
     }
     setValues(initial);
     setFormError("");
-  }, [open, record, module, records, customers, settings, invoices]);
+  }, [open, record, module, records, customers, settings, invoices, projects]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -2039,6 +2133,8 @@ function RecordFormDialog({
         : Number(values.amount || 0);
     onSave({
       ...values,
+      ...(module.key === "lpos" && values["orderType"] === "PO" ? { dueDate: "" } : {}),
+      ...(module.key === "invoices" ? { quotation: "" } : {}),
       ...(module.key === "receipts" ? { status: "" } : {}),
       ...(hasLineItems ? { amount: total } : {}),
       ...(hasLineItems
@@ -2080,7 +2176,11 @@ function RecordFormDialog({
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
-            {record ? "Edit record" : `New ${module.title.toLowerCase().replace(/s$/, "")}`}
+            {record
+              ? "Edit record"
+              : module.key === "lpos"
+                ? "New LPO / PO"
+                : `New ${module.title.toLowerCase().replace(/s$/, "")}`}
           </DialogTitle>
           <DialogDescription>
             Changes are saved to this browser only. No backend request is made.
@@ -2088,7 +2188,11 @@ function RecordFormDialog({
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4" noValidate>
           {formError && (
-            <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-primary">
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-destructive/20 bg-danger-soft/50 px-3 py-2.5 text-sm text-destructive"
+            >
+              <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               {formError}
             </p>
           )}
@@ -2097,6 +2201,11 @@ function RecordFormDialog({
               .filter(
                 (field) =>
                   (creating || field.key !== "status") &&
+                  !(
+                    module.key === "lpos" &&
+                    field.key === "dueDate" &&
+                    values["orderType"] === "PO"
+                  ) &&
                   !(
                     module.key === "receipts" &&
                     creating &&
@@ -2172,23 +2281,25 @@ function RecordFormDialog({
                           ? customerOptions
                           : field.key === "project"
                             ? projectOptions
-                            : ["projects", "invoices"].includes(module.key) &&
-                                field.key === "quotation"
+                            : module.key === "projects" && field.key === "quotation"
                               ? quotationOptions
                               : module.key === "invoices" && field.key === "customerOrder"
                                 ? customerOrderOptions
-                                : module.key === "receipts" && field.key === "invoiceAllocation"
-                                  ? invoiceOptions
-                                  : [
-                                        "projects",
-                                        "quotations",
-                                        "invoices",
-                                        "payment-vouchers",
-                                        "deliveries",
-                                        "lpos",
-                                      ].includes(module.key) && field.key === "owner"
-                                    ? responsibleUsers
-                                    : field.options
+                                : ["invoices", "deliveries"].includes(module.key) &&
+                                    field.key === "lpo"
+                                  ? purchaseOrderOptions
+                                  : module.key === "receipts" && field.key === "invoiceAllocation"
+                                    ? invoiceOptions
+                                    : [
+                                          "projects",
+                                          "quotations",
+                                          "invoices",
+                                          "payment-vouchers",
+                                          "deliveries",
+                                          "lpos",
+                                        ].includes(module.key) && field.key === "owner"
+                                      ? responsibleUsers
+                                      : field.options
                     }
                     optionLabels={
                       field.key === "counterparty" && CUSTOMER_DOCUMENT_MODULES.has(module.key)
@@ -2197,23 +2308,25 @@ function RecordFormDialog({
                           )
                         : field.key === "project"
                           ? projectOptionLabels
-                          : ["projects", "invoices"].includes(module.key) &&
-                              field.key === "quotation"
+                          : module.key === "projects" && field.key === "quotation"
                             ? quotationOptionLabels
                             : module.key === "invoices" && field.key === "customerOrder"
                               ? customerOrderOptionLabels
-                              : module.key === "receipts" && field.key === "invoiceAllocation"
-                                ? invoiceOptionLabels
-                                : [
-                                      "projects",
-                                      "quotations",
-                                      "invoices",
-                                      "payment-vouchers",
-                                      "deliveries",
-                                      "lpos",
-                                    ].includes(module.key) && field.key === "owner"
-                                  ? responsibleUserOptionLabels
-                                  : undefined
+                              : ["invoices", "deliveries"].includes(module.key) &&
+                                  field.key === "lpo"
+                                ? purchaseOrderOptionLabels
+                                : module.key === "receipts" && field.key === "invoiceAllocation"
+                                  ? invoiceOptionLabels
+                                  : [
+                                        "projects",
+                                        "quotations",
+                                        "invoices",
+                                        "payment-vouchers",
+                                        "deliveries",
+                                        "lpos",
+                                      ].includes(module.key) && field.key === "owner"
+                                    ? responsibleUserOptionLabels
+                                    : undefined
                     }
                     disabled={field.key === "reference" && creating}
                     onError={setFormError}
@@ -2258,6 +2371,13 @@ function RecordFormDialog({
                           return {
                             ...previous,
                             project: value,
+                            ...(selected && ["invoices", "deliveries"].includes(module.key)
+                              ? {
+                                  procurementReference: String(
+                                    selected["procurementReference"] || "",
+                                  ),
+                                }
+                              : {}),
                             ...(selected && CUSTOMER_DOCUMENT_MODULES.has(module.key)
                               ? customerRecipientValues(customer)
                               : {}),
@@ -2320,44 +2440,6 @@ function RecordFormDialog({
                                   ),
                                 }
                               : { outstandingBalance: "" }),
-                          };
-                        }
-                        if (module.key === "invoices" && field.key === "quotation") {
-                          const quotation = sourceQuotations.find(
-                            (candidate) => candidate.reference === value,
-                          );
-                          if (!quotation) return { ...previous, quotation: value };
-                          const lineItems =
-                            String(quotation["lineItems"] ?? "").trim() ||
-                            JSON.stringify([
-                              {
-                                description: quotation.title,
-                                quantity: "1",
-                                unitPrice: String(quotation.amount || 0),
-                              },
-                            ]);
-                          const taxRate = Number(quotation["taxRate"] || 0);
-                          const normalizedLineItems = JSON.stringify(
-                            readEditableLineItems(lineItems),
-                          );
-                          const amount = lineItemsTotal(
-                            readEditableLineItems(normalizedLineItems),
-                            taxRate,
-                          );
-                          return {
-                            ...previous,
-                            quotation: value,
-                            title: String(previous.title ?? "").trim() || quotation.title,
-                            project: quotation.project,
-                            counterparty: quotation.counterparty,
-                            currency: quotation.currency,
-                            exchangeRate: getExchangeRateToUGX(quotation.currency, settings) ?? "",
-                            lineItems: normalizedLineItems,
-                            taxRate,
-                            amount,
-                            outstandingBalance:
-                              lineItemsTotal(readEditableLineItems(normalizedLineItems), taxRate) -
-                              Number(amount || 0),
                           };
                         }
                         if (module.key === "projects" && field.key === "quotation") {
@@ -3125,6 +3207,14 @@ function FieldControl({
               ? "Select a related invoice to calculate"
               : "Not configured — set in System Settings")}
         </output>
+      ) : field.type === "checkbox" && field.key === "useDigitalSignature" ? (
+        <Switch
+          id={id}
+          checked={Boolean(value)}
+          onCheckedChange={onChange}
+          disabled={disabled}
+          aria-label={field.label}
+        />
       ) : field.type === "checkbox" ? (
         <input
           id={id}
@@ -3622,7 +3712,7 @@ function EditableDetailValue({
   value: string;
   display: ReactNode;
   editable: boolean;
-  onSave: (value: string) => void;
+  onSave: (value: string | boolean) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
@@ -3672,7 +3762,16 @@ function EditableDetailValue({
 
   return (
     <div className="flex items-start gap-2">
-      {dropdownOptions ? (
+      {field.key === "useDigitalSignature" ? (
+        <Switch
+          checked={draft === "true"}
+          onCheckedChange={(checked) => {
+            onSave(checked);
+            setEditing(false);
+          }}
+          aria-label={field.label}
+        />
+      ) : dropdownOptions ? (
         <NativeSelect
           aria-label={field.label}
           value={draft}

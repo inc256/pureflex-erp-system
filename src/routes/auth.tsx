@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/auth")({
   ssr: false,
-  head: () => ({ meta: [{ title: "Demo workspace — Pureflex ERP" }] }),
+  head: () => ({ meta: [{ title: "Local workspace — Pureflex ERP" }] }),
   component: AuthPage,
 });
 
@@ -14,19 +14,19 @@ function AuthPage() {
   const router = useRouter();
   return (
     <AuthLayout
-      title="UI demo workspace"
-      description="Supabase connectivity is temporarily disabled while the Pureflex ERP interface is being built."
+      title="Local workspace"
+      description="This locally hosted ERP is connected to its SQLite database and has no authentication."
     >
       <div className="space-y-5">
         <Alert>
           <DatabaseZap className="size-4" />
           <AlertDescription>
-            This workspace uses sample data saved in your browser. Authentication, email, and live
-            business records are not available in demo mode.
+            Business records are stored in the local SQLite database. Anyone who can reach this
+            server can access the records.
           </AlertDescription>
         </Alert>
         <Button className="w-full" onClick={() => router.history.push("/dashboard")}>
-          Enter demo workspace <ArrowRight />
+          Open workspace <ArrowRight />
         </Button>
       </div>
     </AuthLayout>

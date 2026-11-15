@@ -1,4 +1,4 @@
-import type { DemoRecord } from "@/lib/demo-store";
+import type { ErpRecord } from "@/lib/record-store";
 import { formatDate, formatMoney } from "@/lib/format";
 
 export type TransactionDocumentLine = {
@@ -132,7 +132,7 @@ const DOCUMENT_TITLES: Record<
   },
 };
 
-function recordValue(record: DemoRecord, key: string) {
+function recordValue(record: ErpRecord, key: string) {
   const value = record[key];
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
@@ -242,8 +242,8 @@ function inferLegacyTaxRate(value: string, subtotal: number) {
 
 export function createTransactionDocument(
   moduleKey: string,
-  record: DemoRecord,
-  options: { settings?: DemoRecord[]; users?: DemoRecord[]; customers?: DemoRecord[] } = {},
+  record: ErpRecord,
+  options: { settings?: ErpRecord[]; users?: ErpRecord[]; customers?: ErpRecord[] } = {},
 ): TransactionDocumentModel {
   const config = DOCUMENT_TITLES[moduleKey];
   if (!config) throw new Error(`No document format is configured for "${moduleKey}".`);
@@ -285,7 +285,7 @@ export function createTransactionDocument(
     moduleKey === "lpos" && record["orderType"] === "PO"
       ? ""
       : moduleKey === "quotations"
-        ? record["validityDate"] || record.dueDate
+        ? recordValue(record, "validityDate") || record.dueDate
         : record.dueDate;
   const metadata = [
     ...(moduleKey === "deliveries" ? [{ label: "Ref", value: record.reference }] : []),
@@ -293,24 +293,28 @@ export function createTransactionDocument(
       ? [{ label: "Proc. Ref. No.", value: String(record["procurementReference"]) }]
       : []),
     ...(moduleKey !== "invoices" && record["quotation"]
-      ? [{ label: "Quotation reference", value: record["quotation"] }]
+      ? [{ label: "Quotation reference", value: recordValue(record, "quotation") }]
       : []),
-    ...(record["customerOrder"] ? [{ label: "Customer PO", value: record["customerOrder"] }] : []),
-    ...(record["lpo"] ? [{ label: "LPO / PO reference", value: record["lpo"] }] : []),
+    ...(record["lpo"] ? [{ label: "LPO / PO reference", value: recordValue(record, "lpo") }] : []),
     ...(record["supplierInvoiceNumber"]
-      ? [{ label: "Supplier invoice no.", value: record["supplierInvoiceNumber"] }]
+      ? [
+          {
+            label: "Supplier invoice no.",
+            value: recordValue(record, "supplierInvoiceNumber"),
+          },
+        ]
       : []),
     ...(record["paymentMethod"]
-      ? [{ label: "Payment method", value: record["paymentMethod"] }]
+      ? [{ label: "Payment method", value: recordValue(record, "paymentMethod") }]
       : []),
     ...(record["paymentReference"]
-      ? [{ label: "Payment reference", value: record["paymentReference"] }]
+      ? [{ label: "Payment reference", value: recordValue(record, "paymentReference") }]
       : []),
     ...(moduleKey === "quotations" && record["vatApplicable"]
-      ? [{ label: "VAT", value: record["vatApplicable"] }]
+      ? [{ label: "VAT", value: recordValue(record, "vatApplicable") }]
       : []),
     ...(record["invoiceAllocation"]
-      ? [{ label: "Related invoice", value: record["invoiceAllocation"] }]
+      ? [{ label: "Related invoice", value: recordValue(record, "invoiceAllocation") }]
       : []),
     ...(record["paymentAllocation"] !== undefined && record["paymentAllocation"] !== ""
       ? [
@@ -334,12 +338,12 @@ export function createTransactionDocument(
       )
     : undefined;
   const recipientAddress =
-    String(recipient?.location || recipient?.description || "")
+    String(recipient?.["location"] || recipient?.description || "")
       .split("·")[0]
       ?.trim() ?? "";
   const attention = CUSTOMER_DOCUMENT_MODULES.has(moduleKey)
     ? {
-        title: "",
+        title: recordValue(record, "attentionName"),
         contact: String(record["recipientContact"] || recipient?.counterparty || "").trim(),
         location: String(record["recipientLocation"] || recipientAddress).trim(),
         email: String(record["recipientEmail"] || recipient?.owner || "").trim(),
@@ -368,16 +372,16 @@ export function createTransactionDocument(
     title: moduleKey === "lpos" && record["orderType"] === "PO" ? "Purchase Order" : config.title,
     number: record.reference,
     signerName: signer?.title || owner,
-    signerTitle: signer?.jobTitle || signer?.category || signer?.department || "",
-    signerEmail: signer?.counterparty || "",
-    signerPhone: signer?.phone || "",
+    signerTitle: String(signer?.["jobTitle"] || signer?.category || signer?.["department"] || ""),
+    signerEmail: String(signer?.counterparty || ""),
+    signerPhone: String(signer?.["phone"] || ""),
     signatureDataUrl:
       useDigitalSignature && /^data:image\/png;base64,iVBORw0KGgo/i.test(signature)
         ? signature
         : "",
     useDigitalSignature,
     counterpartyLabel: config.counterpartyLabel,
-    counterparty: record.counterparty || record["recipient"] || "Not specified",
+    counterparty: String(record.counterparty || record["recipient"] || "Not specified"),
     recipientTin: String(recipient?.["taxNumber"] || "").trim(),
     attention,
     project: record.project,
@@ -406,8 +410,8 @@ export function createTransactionDocument(
             }
             if (!item || typeof item !== "object") return [];
             const entry = item as Record<string, unknown>;
-            const title = String(entry.title ?? entry.name ?? "").trim();
-            const value = String(entry.value ?? entry.description ?? "").trim();
+            const title = String(entry["title"] ?? entry["name"] ?? "").trim();
+            const value = String(entry["value"] ?? entry["description"] ?? "").trim();
             return title || value ? [{ title, value }] : [];
           });
         }

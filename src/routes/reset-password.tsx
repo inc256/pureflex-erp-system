@@ -21,11 +21,11 @@ function ResetPasswordPage() {
         <Alert>
           <DatabaseZap className="size-4" />
           <AlertDescription>
-            Password reset emails are disabled while the app is running as a local UI demo.
+            This local workspace does not use authentication or password accounts.
           </AlertDescription>
         </Alert>
         <Button className="w-full" onClick={() => router.history.push("/dashboard")}>
-          Return to demo dashboard
+          Return to dashboard
         </Button>
       </div>
     </AuthLayout>

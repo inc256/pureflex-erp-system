@@ -15,6 +15,10 @@ dist-ssr
 .tanstack/**
 .nitro
 *.local
+/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 
 # Wrangler / Cloudflare
 .wrangler/

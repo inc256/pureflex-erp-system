@@ -5,17 +5,17 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { saveDemoRecord, useDemoRecords } from "@/lib/demo-store";
+import { saveRecord, useRecords } from "@/lib/record-store";
 
 export function NotificationBell() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const notifications = useDemoRecords("notifications");
+  const notifications = useRecords("notifications");
   const count = notifications.filter((n) => !n.isRead && !n.archived).length;
   const items = notifications.filter((n) => !n.archived).slice(0, 8);
 
   const openItem = (id: string, isRead: boolean) => {
-    if (!isRead) saveDemoRecord("notifications", { isRead: true, status: "Read" }, id);
+    if (!isRead) saveRecord("notifications", { isRead: true, status: "Read" }, id);
     setOpen(false);
     router.history.push("/notifications");
   };
@@ -24,7 +24,7 @@ export function NotificationBell() {
     items
       .filter((n) => !n.isRead)
       .forEach((n) => {
-        saveDemoRecord("notifications", { isRead: true, status: "Read" }, n.id);
+        saveRecord("notifications", { isRead: true, status: "Read" }, n.id);
       });
   };
 
@@ -104,7 +104,9 @@ export function NotificationBell() {
             className="w-full"
             onClick={() => setOpen(false)}
           >
-            <Link to="/notifications">View all notifications</Link>
+            <Link to="/$module" params={{ module: "notifications" }}>
+              View all notifications
+            </Link>
           </Button>
         </div>
       </PopoverContent>

@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { closeOverdueProjects, useDemoRecords, type DemoRecord } from "@/lib/demo-store";
+import { closeOverdueProjects, useRecords, type ErpRecord } from "@/lib/record-store";
 import { formatDate, formatMoney, todayEAT } from "@/lib/format";
 
 export const Route = createFileRoute("/dashboard")({
@@ -26,24 +26,24 @@ export const Route = createFileRoute("/dashboard")({
 
 function DashboardPage() {
   const router = useRouter();
-  const projectRecords = useDemoRecords("projects");
+  const projectRecords = useRecords("projects");
   useEffect(() => {
     closeOverdueProjects(todayEAT());
     const timer = window.setInterval(() => closeOverdueProjects(todayEAT()), 60_000);
     return () => window.clearInterval(timer);
   }, [projectRecords]);
   const projects = projectRecords.filter((row) => !row.archived);
-  const invoices = useDemoRecords("invoices").filter(
+  const invoices = useRecords("invoices").filter(
     (row) => !row.archived && !["Draft", "Awaiting review", "Voided"].includes(row.status),
   );
-  const receipts = useDemoRecords("receipts").filter((row) => !row.archived);
-  const supplierInvoices = useDemoRecords("supplier-invoices").filter(
+  const receipts = useRecords("receipts").filter((row) => !row.archived);
+  const supplierInvoices = useRecords("supplier-invoices").filter(
     (row) => !row.archived && !["Draft", "Awaiting review", "Paid", "Void"].includes(row.status),
   );
-  const vouchers = useDemoRecords("payment-vouchers").filter(
+  const vouchers = useRecords("payment-vouchers").filter(
     (row) => !row.archived && row.status === "Paid",
   );
-  const issues = useDemoRecords("issues").filter(
+  const issues = useRecords("issues").filter(
     (row) => !row.archived && row.status !== "Resolved" && row.status !== "Closed",
   );
   const dueProjects = projects
@@ -67,7 +67,7 @@ function DashboardPage() {
           description="Unresolved operational blockers"
           icon={<CircleAlert className="size-4 text-primary" />}
           rows={issues}
-          empty="No open issues in the demo data."
+          empty="No open issues yet."
           onOpen={() => router.history.push("/issues")}
         />
       ),
@@ -188,7 +188,7 @@ function DeliveryWidget({
   bidClosedCount,
   onOpen,
 }: {
-  rows: DemoRecord[];
+  rows: ErpRecord[];
   bidClosedCount: number;
   onOpen: () => void;
 }) {
@@ -259,7 +259,7 @@ function RecordWidget({
   title: string;
   description: string;
   icon: React.ReactNode;
-  rows: DemoRecord[];
+  rows: ErpRecord[];
   empty: string;
   onOpen: () => void;
 }) {
@@ -307,7 +307,7 @@ function RecordWidget({
   );
 }
 
-function sumMoney(rows: DemoRecord[]) {
+function sumMoney(rows: ErpRecord[]) {
   const totalUGX = rows.reduce((sum, row) => {
     const rate = row.currency === "UGX" ? 1 : Number(row["exchangeRate"] || 0);
     return sum + Number(row.amount || 0) * rate;

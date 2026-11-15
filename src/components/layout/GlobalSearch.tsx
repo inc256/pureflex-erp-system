@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
 import { ALL_NAV_ITEMS } from "@/lib/navigation";
-import { DEMO_MODULES, getDemoRecords } from "@/lib/demo-store";
+import { ERP_MODULES, getRecords } from "@/lib/record-store";
 
 type Hit = { id: string; label: string; sub?: string | null; to: string };
 
@@ -43,7 +43,7 @@ export function GlobalSearch() {
 
   const results =
     open && q.length >= 2
-      ? DEMO_MODULES.filter((module) => module.key !== "receipts")
+      ? ERP_MODULES.filter((module) => module.key !== "receipts")
           .map((module) => ({
             label: module.title,
             icon:
@@ -54,7 +54,7 @@ export function GlobalSearch() {
                   : module.key === "issues"
                     ? TriangleAlert
                     : FolderKanban,
-            hits: getDemoRecords(module.key)
+            hits: getRecords(module.key)
               .filter((record) => !record.archived)
               .filter((record) =>
                 [record.title, record.reference, record.counterparty, record.description]

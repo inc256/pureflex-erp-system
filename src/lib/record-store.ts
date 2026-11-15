@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
+import { saveSqliteSnapshot } from "@/lib/sqlite.functions";
+import type { SqliteSnapshot } from "@/lib/sqlite-store.server";
 
-export type DemoField = {
+export type ErpField = {
   key: string;
   label: string;
   type?:
@@ -18,7 +20,15 @@ export type DemoField = {
   options?: string[];
 };
 
-export type DemoRecord = {
+export type RecordHistoryEntry = {
+  action: string;
+  actor: string;
+  at: string;
+  reason?: string;
+  details?: string;
+};
+
+export type ErpRecord = {
   id: string;
   reference: string;
   title: string;
@@ -36,8 +46,8 @@ export type DemoRecord = {
   archived: boolean;
   createdAt: string;
   updatedAt: string;
-  history: { action: string; actor: string; at: string; reason?: string; details?: string }[];
-  [key: string]: string | number | boolean | DemoRecord["history"];
+  history: RecordHistoryEntry[];
+  [key: string]: string | number | boolean | RecordHistoryEntry[];
 };
 
 export type ProjectComment = {
@@ -67,19 +77,18 @@ export type ProjectUpdate = {
   createdAt: string;
 };
 
-export type DemoModule = {
+export type ErpModule = {
   key: string;
   title: string;
   description: string;
   referencePrefix: string;
-  columns: { key: keyof DemoRecord; label: string }[];
-  fields: DemoField[];
+  columns: { key: keyof ErpRecord; label: string }[];
+  fields: ErpField[];
   statuses: string[];
-  seeds: Partial<DemoRecord>[];
   action?: "notification" | "document" | "settings" | "report" | "audit";
 };
 
-const defaultColumns: DemoModule["columns"] = [
+const defaultColumns: ErpModule["columns"] = [
   { key: "reference", label: "Reference" },
   { key: "title", label: "Name / description" },
   { key: "counterparty", label: "Customer / supplier" },
@@ -88,7 +97,7 @@ const defaultColumns: DemoModule["columns"] = [
   { key: "status", label: "Status" },
 ];
 
-const coreFields: DemoField[] = [
+const coreFields: ErpField[] = [
   { key: "reference", label: "Reference", required: true },
   { key: "title", label: "Name / description", required: true },
   { key: "counterparty", label: "Customer / supplier" },
@@ -103,26 +112,27 @@ const coreFields: DemoField[] = [
   { key: "description", label: "Notes", type: "textarea" },
 ];
 
-const transactionLineItemsField: DemoField = {
+const transactionLineItemsField: ErpField = {
   key: "lineItems",
   label: "Line items (description, quantity and unit price)",
   type: "textarea",
   required: true,
 };
 
-const documentTaxRateField: DemoField = {
+const documentTaxRateField: ErpField = {
   key: "taxRate",
   label: "Document tax rate (%)",
   type: "number",
 };
 
-const customerRecipientFields: DemoField[] = [
+const customerRecipientFields: ErpField[] = [
   { key: "recipientLocation", label: "Customer location", required: true },
   { key: "recipientContact", label: "Customer contact", required: true },
   { key: "recipientEmail", label: "Customer email", type: "email", required: true },
 ];
 
-const quotationAttentionFields: DemoField[] = [
+const quotationAttentionFields: ErpField[] = [
+  { key: "attentionName", label: "Attention name", required: true },
   { key: "recipientLocation", label: "Attention location", required: true },
   { key: "recipientContact", label: "Attention contact", required: true },
   { key: "recipientEmail", label: "Attention email", type: "email", required: true },
@@ -141,121 +151,13 @@ const transactionDocumentModuleKeys = new Set([
   "deliveries",
 ]);
 
-const REFERENCE_FORMAT_MODULES = [
-  ["projects", "Project"],
-  ["issues", "Issue"],
-  ["customers", "Customer"],
-  ["suppliers", "Supplier"],
-  ["quotations", "Quotation"],
-  ["customer-orders", "Customer purchase order"],
-  ["invoices", "Customer invoice"],
-  ["receipts", "Receipt"],
-  ["credit-notes", "Credit note"],
-  ["supplier-invoices", "Supplier invoice"],
-  ["lpos", "LPO / PO"],
-  ["payment-vouchers", "Payment voucher"],
-  ["refunds", "Refund"],
-  ["deliveries", "Delivery note"],
-  ["documents", "Document"],
-  ["reports", "Report"],
-  ["notifications", "Notification"],
-  ["users", "User"],
-] as const;
-
-const projectSeeds = [
-  {
-    reference: "PRJ-2026-014",
-    title: "Kampala HQ network upgrade",
-    counterparty: "Acacia Health Group",
-    date: "2026-07-12",
-    dueDate: "2026-11-05",
-    amount: 186_500_000,
-    status: "In progress",
-    owner: "Daniel Kato",
-    description: "Network, Wi-Fi and structured cabling rollout across three floors.",
-  },
-  {
-    reference: "PRJ-2026-012",
-    title: "Jinja solar monitoring deployment",
-    counterparty: "Lakeview Foods Ltd",
-    date: "2026-06-03",
-    dueDate: "2026-10-20",
-    amount: 74_800_000,
-    status: "At risk",
-    owner: "Grace Namusoke",
-    description: "Install and commission remote monitoring for the solar plant.",
-  },
-  {
-    reference: "PRJ-2026-009",
-    title: "Entebbe data centre refresh",
-    counterparty: "Eastland Microfinance",
-    date: "2026-04-18",
-    dueDate: "2026-12-15",
-    amount: 312_000_000,
-    status: "Planning",
-    owner: "Peter Okello",
-    description: "Refresh compute, storage and backup infrastructure.",
-  },
-];
-
-const commonSeeds = [
-  {
-    reference: "{P}-2026-014",
-    title: "Kampala HQ network upgrade",
-    counterparty: "Acacia Health Group",
-    project: "Kampala HQ network upgrade",
-    date: "2026-10-18",
-    dueDate: "2026-11-05",
-    amount: 18_650_000,
-    currency: "UGX",
-    status: "Awaiting review",
-    owner: "Daniel Kato",
-    description: "Structured cabling and Wi-Fi equipment phase 2.",
-  },
-  {
-    reference: "{P}-2026-012",
-    title: "Jinja solar monitoring deployment",
-    counterparty: "Lakeview Foods Ltd",
-    project: "Jinja solar monitoring deployment",
-    date: "2026-10-16",
-    dueDate: "2026-10-28",
-    amount: 7_480_000,
-    currency: "UGX",
-    status: "Approved",
-    owner: "Grace Namusoke",
-    description: "Monitoring equipment and installation services.",
-  },
-  {
-    reference: "{P}-2026-009",
-    title: "Entebbe data centre refresh",
-    counterparty: "Eastland Microfinance",
-    project: "Entebbe data centre refresh",
-    date: "2026-10-12",
-    dueDate: "2026-10-30",
-    amount: 12_000,
-    currency: "USD",
-    exchangeRate: 3_750,
-    status: "Draft",
-    owner: "Peter Okello",
-    description: "Server and storage refresh procurement.",
-  },
-];
-
-function withPrefix(prefix: string) {
-  return commonSeeds.map((row, index) => ({
-    ...row,
-    reference: row.reference.replace("{P}", prefix),
-    status: index === 0 ? "Awaiting review" : index === 1 ? "Approved" : "Draft",
-  }));
-}
-
 function moduleConfig(
   key: string,
   title: string,
   description: string,
   referencePrefix: string,
-  options: Partial<Pick<DemoModule, "columns" | "fields" | "statuses" | "seeds" | "action">> = {},
-): DemoModule {
+  options: Partial<Pick<ErpModule, "columns" | "fields" | "statuses" | "action">> = {},
+): ErpModule {
   const fields = options.fields ?? coreFields;
   return {
     key,
@@ -279,12 +181,11 @@ function moduleConfig(
       "Completed",
       "On hold",
     ],
-    seeds: options.seeds ?? withPrefix(referencePrefix),
-    action: options.action,
+    ...(options.action ? { action: options.action } : {}),
   };
 }
 
-export const DEMO_MODULES: DemoModule[] = [
+export const ERP_MODULES: ErpModule[] = [
   moduleConfig(
     "projects",
     "Projects",
@@ -340,18 +241,6 @@ export const DEMO_MODULES: DemoModule[] = [
           type: "projectUpdates",
         },
       ],
-      seeds: projectSeeds.map((seed) => ({
-        ...seed,
-        scopeProgress: JSON.stringify([
-          {
-            id: `seed-${seed.reference}-scope`,
-            type: "Scope",
-            status: seed.status,
-            text: seed.description,
-            createdAt: seed.date,
-          },
-        ]),
-      })),
     },
   ),
   moduleConfig(
@@ -366,28 +255,6 @@ export const DEMO_MODULES: DemoModule[] = [
           ? { ...field, label: "Issue description / resolution notes" }
           : field,
       ),
-      seeds: [
-        {
-          reference: "ISS-2026-018",
-          title: "Long lead-time switch delivery",
-          counterparty: "Kampala HQ network upgrade",
-          project: "Kampala HQ network upgrade",
-          date: "2026-10-21",
-          status: "Open",
-          owner: "Daniel Kato",
-          description: "Supplier revised delivery date; confirm alternate stock.",
-        },
-        {
-          reference: "ISS-2026-016",
-          title: "Monitoring gateway intermittent link",
-          counterparty: "Jinja solar monitoring deployment",
-          project: "Jinja solar monitoring deployment",
-          date: "2026-10-17",
-          status: "In progress",
-          owner: "Grace Namusoke",
-          description: "Collect diagnostic logs during the next site visit.",
-        },
-      ],
     },
   ),
   moduleConfig(
@@ -413,40 +280,8 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "status", label: "Status", type: "select", options: ["Active", "Inactive"] },
         { key: "owner", label: "Email", type: "email", required: true },
         { key: "taxNumber", label: "Tax registration number" },
-        { key: "bankDetails", label: "Banking details (demo only)" },
+        { key: "bankDetails", label: "Banking details" },
         { key: "description", label: "Address and notes", type: "textarea" },
-      ],
-      seeds: [
-        {
-          reference: "CUS-0018",
-          title: "Acacia Health Group",
-          counterparty: "Miriam Atim",
-          location: "Kampala",
-          date: "2025-03-08",
-          status: "Active",
-          owner: "miriam@acacia.ug",
-          description: "Kampala · Net 30",
-        },
-        {
-          reference: "CUS-0012",
-          title: "Lakeview Foods Ltd",
-          counterparty: "Isaac Muwanga",
-          location: "Jinja",
-          date: "2024-11-19",
-          status: "Active",
-          owner: "isaac@lakeview.ug",
-          description: "Jinja · Net 14",
-        },
-        {
-          reference: "CUS-0007",
-          title: "Eastland Microfinance",
-          counterparty: "Sarah Naki",
-          location: "Entebbe",
-          date: "2024-07-04",
-          status: "Active",
-          owner: "sarah@eastland.ug",
-          description: "Entebbe · Net 30",
-        },
       ],
     },
   ),
@@ -472,37 +307,8 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "status", label: "Status", type: "select", options: ["Active", "Inactive"] },
         { key: "owner", label: "Email / telephone" },
         { key: "taxNumber", label: "Tax registration number" },
-        { key: "bankDetails", label: "Banking details (demo only)" },
+        { key: "bankDetails", label: "Banking details" },
         { key: "description", label: "Address, tax and payment notes", type: "textarea" },
-      ],
-      seeds: [
-        {
-          reference: "SUP-0042",
-          title: "Netlink Technologies Ltd",
-          counterparty: "Michael Ssemanda",
-          date: "2024-09-12",
-          status: "Active",
-          owner: "orders@netlink.ug",
-          description: "Kampala · USD and UGX",
-        },
-        {
-          reference: "SUP-0036",
-          title: "SolarWorks East Africa",
-          counterparty: "Rita Namutebi",
-          date: "2024-05-21",
-          status: "Active",
-          owner: "sales@solarworks.ug",
-          description: "Jinja · Net 30",
-        },
-        {
-          reference: "SUP-0023",
-          title: "OfficeLink Supplies",
-          counterparty: "John Bukenya",
-          date: "2023-12-02",
-          status: "Active",
-          owner: "info@officelink.ug",
-          description: "Kampala · Net 14",
-        },
       ],
     },
   ),
@@ -529,7 +335,7 @@ export const DEMO_MODULES: DemoModule[] = [
             field.key === "project"
               ? {
                   ...field,
-                  type: "select",
+                  type: "select" as const,
                   label: "Related project (optional)",
                 }
               : field.key === "owner"
@@ -537,6 +343,7 @@ export const DEMO_MODULES: DemoModule[] = [
                 : field,
           ),
         ...quotationAttentionFields,
+        { key: "procurementReference", label: "Proc. Ref. No." },
         { key: "validityDate", label: "Valid until", type: "date", required: true },
         {
           key: "exchangeRate",
@@ -553,10 +360,6 @@ export const DEMO_MODULES: DemoModule[] = [
         },
         { key: "termsConditions", label: "Terms & Conditions", type: "textarea" },
       ],
-      seeds: withPrefix("QUO").map(({ dueDate, ...record }) => ({
-        ...record,
-        validityDate: dueDate,
-      })),
     },
   ),
   moduleConfig(
@@ -598,7 +401,6 @@ export const DEMO_MODULES: DemoModule[] = [
         ...customerRecipientFields,
         { key: "procurementReference", label: "Proc. Ref. No." },
         transactionLineItemsField,
-        { key: "customerOrder", label: "Customer purchase order", type: "select" },
         { key: "lpo", label: "Linked LPO / PO", type: "select" },
         { key: "paymentTerms", label: "Payment terms" },
         { key: "termsConditions", label: "Terms & Conditions", type: "textarea" },
@@ -617,44 +419,6 @@ export const DEMO_MODULES: DemoModule[] = [
         "Paid",
         "Overdue",
         "Voided",
-      ],
-      seeds: [
-        {
-          reference: "INV-2026-071",
-          title: "Network upgrade — milestone 2",
-          counterparty: "Acacia Health Group",
-          project: "Kampala HQ network upgrade",
-          date: "2026-09-18",
-          dueDate: "2026-10-18",
-          amount: 42_500_000,
-          status: "Overdue",
-          owner: "Rita Namutebi",
-          description: "Milestone 2 equipment and installation.",
-        },
-        {
-          reference: "INV-2026-068",
-          title: "Solar monitoring equipment",
-          counterparty: "Lakeview Foods Ltd",
-          project: "Jinja solar monitoring deployment",
-          date: "2026-10-04",
-          dueDate: "2026-11-03",
-          amount: 18_700_000,
-          status: "Partially paid",
-          owner: "Rita Namutebi",
-          description: "Invoice total before receipt allocations.",
-        },
-        {
-          reference: "INV-2026-064",
-          title: "Data centre assessment",
-          counterparty: "Eastland Microfinance",
-          project: "Entebbe data centre refresh",
-          date: "2026-10-20",
-          dueDate: "2026-11-19",
-          amount: 9_200_000,
-          status: "Unpaid",
-          owner: "Rita Namutebi",
-          description: "Assessment and design services.",
-        },
       ],
     },
   ),
@@ -681,28 +445,6 @@ export const DEMO_MODULES: DemoModule[] = [
         },
         { key: "invoiceAllocation", label: "Related invoice", type: "select" },
         { key: "outstandingBalance", label: "Outstanding balance", type: "readonly" },
-      ],
-      seeds: [
-        {
-          reference: "RCT-2026-031",
-          title: "Milestone 1 payment",
-          counterparty: "Acacia Health Group",
-          project: "Kampala HQ network upgrade",
-          date: "2026-10-12",
-          amount: 25_000_000,
-          owner: "Rita Namutebi",
-          description: "Bank transfer · allocated to INV-2026-071.",
-        },
-        {
-          reference: "RCT-2026-029",
-          title: "Advance deposit",
-          counterparty: "Lakeview Foods Ltd",
-          project: "Jinja solar monitoring deployment",
-          date: "2026-10-10",
-          amount: 5_000_000,
-          owner: "Rita Namutebi",
-          description: "Customer advance awaiting invoice allocation.",
-        },
       ],
     },
   ),
@@ -745,30 +487,6 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "lpo", label: "Linked supplier LPO" },
         { key: "paymentAllocation", label: "Payment allocation", type: "number" },
         { key: "outstandingBalance", label: "Outstanding balance", type: "number" },
-      ],
-      seeds: [
-        {
-          reference: "SIN-2026-044",
-          title: "Switches and fibre uplinks",
-          counterparty: "Netlink Technologies Ltd",
-          project: "Kampala HQ network upgrade",
-          date: "2026-09-25",
-          dueDate: "2026-10-25",
-          amount: 13_400_000,
-          status: "Overdue",
-          owner: "Rita Namutebi",
-        },
-        {
-          reference: "SIN-2026-041",
-          title: "Solar gateway hardware",
-          counterparty: "SolarWorks East Africa",
-          project: "Jinja solar monitoring deployment",
-          date: "2026-10-05",
-          dueDate: "2026-11-04",
-          amount: 8_250_000,
-          status: "Unpaid",
-          owner: "Rita Namutebi",
-        },
       ],
     },
   ),
@@ -834,32 +552,6 @@ export const DEMO_MODULES: DemoModule[] = [
           options: ["Bank transfer", "Mobile money", "Cash", "Cheque", "Other"],
         },
         { key: "paymentReference", label: "Bank / mobile money reference" },
-      ],
-      seeds: [
-        {
-          reference: "PV-2026-042",
-          title: "Fibre installation materials",
-          counterparty: "Netlink Technologies Ltd",
-          project: "Kampala HQ network upgrade",
-          date: "2026-10-22",
-          amount: 4_250_000,
-          status: "Awaiting review",
-          owner: "Rita Namutebi",
-          recipient: "Netlink Technologies Ltd",
-          purpose: "Project materials",
-        },
-        {
-          reference: "PV-2026-038",
-          title: "Field travel reimbursement",
-          counterparty: "Daniel Kato",
-          project: "Jinja solar monitoring deployment",
-          date: "2026-10-17",
-          amount: 680_000,
-          status: "Paid",
-          owner: "Miriam Atim",
-          recipient: "Daniel Kato",
-          purpose: "Staff reimbursement",
-        },
       ],
     },
   ),
@@ -938,26 +630,6 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "owner", label: "Uploaded by" },
         { key: "description", label: "Notes", type: "textarea" },
       ],
-      seeds: [
-        {
-          reference: "DOC-2026-118",
-          title: "Network floor plan — Rev B.pdf",
-          category: "Project drawing",
-          counterparty: "PRJ-2026-014 · Kampala HQ network upgrade",
-          date: "2026-10-22",
-          owner: "Daniel Kato",
-          status: "Available",
-        },
-        {
-          reference: "DOC-2026-104",
-          title: "Supplier quotation — switches.pdf",
-          category: "Supplier quotation",
-          counterparty: "LPO-2026-008 · Netlink Technologies",
-          date: "2026-10-19",
-          owner: "Rita N.",
-          status: "Available",
-        },
-      ],
     },
   ),
   moduleConfig(
@@ -968,32 +640,6 @@ export const DEMO_MODULES: DemoModule[] = [
     {
       action: "report",
       statuses: ["Ready", "Needs review"],
-      seeds: [
-        {
-          reference: "RPT-01",
-          title: "Receivables ageing",
-          category: "Finance",
-          date: "2026-10-24",
-          status: "Ready",
-          description: "Open customer invoice balances by ageing bucket.",
-        },
-        {
-          reference: "RPT-02",
-          title: "Project budget vs actual",
-          category: "Projects",
-          date: "2026-10-24",
-          status: "Ready",
-          description: "Approved project budget, actual costs and remaining commitments.",
-        },
-        {
-          reference: "RPT-03",
-          title: "Supplier payables",
-          category: "Finance",
-          date: "2026-10-24",
-          status: "Ready",
-          description: "Open supplier invoices, due dates and allocated payments.",
-        },
-      ],
     },
   ),
   moduleConfig(
@@ -1017,35 +663,6 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "counterparty", label: "Related record" },
         { key: "date", label: "Received", type: "date" },
         { key: "description", label: "Details", type: "textarea" },
-      ],
-      seeds: [
-        {
-          title: "Project deadline approaching",
-          category: "Deadline",
-          counterparty: "PRJ-2026-014 · 12 days remaining",
-          date: "2026-10-24",
-          status: "Unread",
-          isRead: false,
-          description: "Kampala HQ network upgrade is due on 05/11/2026.",
-        },
-        {
-          title: "Issue assigned",
-          category: "Issue",
-          counterparty: "ISS-2026-018 · PRJ-2026-014",
-          date: "2026-10-21",
-          status: "Unread",
-          isRead: false,
-          description: "Long lead-time switch delivery needs review.",
-        },
-        {
-          title: "Payment voucher needs review",
-          category: "Finance",
-          counterparty: "PV-2026-042",
-          date: "2026-10-20",
-          status: "Read",
-          isRead: true,
-          description: "A project expense voucher needs attention.",
-        },
       ],
     },
   ),
@@ -1076,10 +693,7 @@ export const DEMO_MODULES: DemoModule[] = [
           required: true,
           options: ["Executive Manager", "Finance", "Technical", "System Administrator"],
         },
-        { key: "department", label: "Department / team" },
         { key: "phone", label: "Contact number", required: true },
-        { key: "responsibilities", label: "Responsibilities", type: "textarea" },
-        { key: "permissions", label: "Access notes", type: "textarea" },
         {
           key: "digitalSignature",
           label: "Digital signature image (PNG only)",
@@ -1094,69 +708,12 @@ export const DEMO_MODULES: DemoModule[] = [
         },
         { key: "date", label: "Last active", type: "date" },
       ],
-      seeds: [
-        {
-          reference: "USR-001",
-          title: "Miriam Atim",
-          counterparty: "miriam@pureflex.ug",
-          category: "Executive Manager",
-          department: "Management",
-          responsibilities: "Portfolio oversight and project delivery",
-          permissions: "Executive overview and project management",
-          status: "Active",
-          date: "2026-10-24",
-        },
-        {
-          reference: "USR-002",
-          title: "Rita Namutebi",
-          counterparty: "rita@pureflex.ug",
-          category: "Finance",
-          department: "Finance",
-          responsibilities: "Billing, receipts and supplier payments",
-          permissions: "Finance registers and payment management",
-          status: "Active",
-          date: "2026-10-23",
-        },
-        {
-          reference: "USR-003",
-          title: "Daniel Kato",
-          counterparty: "daniel@pureflex.ug",
-          category: "Technical",
-          department: "Projects",
-          responsibilities: "Project delivery and issue resolution",
-          permissions: "Projects, issues and delivery",
-          status: "Active",
-          date: "2026-10-22",
-        },
-        {
-          reference: "USR-004",
-          title: "Grace Namusoke",
-          counterparty: "grace@pureflex.ug",
-          category: "Technical",
-          department: "Projects",
-          responsibilities: "Solar and energy project delivery",
-          permissions: "Project delivery and issue updates",
-          status: "Active",
-          date: "2026-10-21",
-        },
-        {
-          reference: "USR-005",
-          title: "Peter Okello",
-          counterparty: "peter@pureflex.ug",
-          category: "Technical",
-          department: "Projects",
-          responsibilities: "Data centre project delivery",
-          permissions: "Project delivery and issue updates",
-          status: "Active",
-          date: "2026-10-20",
-        },
-      ],
     },
   ),
   moduleConfig(
     "settings",
     "System Settings",
-    "Manage local demo configuration for company details, localization, finance and workflow.",
+    "Manage company details, localization, finance and workflow settings.",
     "SET",
     {
       action: "settings",
@@ -1188,176 +745,6 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "owner", label: "Description / effect", type: "textarea" },
         { key: "status", label: "Status", type: "select", options: ["Active", "Inactive"] },
       ],
-      seeds: [
-        {
-          category: "Company profile",
-          title: "Company name",
-          description: "Pureflex Systems Integration Ltd",
-          owner: "Registered company display name",
-          status: "Active",
-        },
-        {
-          category: "Company profile",
-          title: "Location",
-          description: "",
-          owner: "Company location shown in document footers",
-          status: "Active",
-        },
-        {
-          category: "Company profile",
-          title: "Address",
-          description: "",
-          owner: "Registered or postal address shown in document footers",
-          status: "Active",
-        },
-        {
-          category: "Company profile",
-          title: "Phone numbers",
-          description: "",
-          owner: "Company contact numbers shown in document footers",
-          status: "Active",
-        },
-        {
-          category: "Company profile",
-          title: "Email",
-          description: "",
-          owner: "Company email shown in document footers",
-          status: "Active",
-        },
-        {
-          category: "Company profile",
-          title: "Website",
-          description: "",
-          owner: "Company website shown in document footers",
-          status: "Active",
-        },
-        {
-          category: "Company profile",
-          title: "TIN",
-          description: "",
-          owner: "Company tax identification number shown below the logo on documents",
-          status: "Active",
-        },
-        {
-          category: "Localization",
-          title: "Base currency",
-          description: "UGX · Uganda Shilling",
-          owner: "Base currency used for local demo summaries",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "Bank account name",
-          description: "Pureflex Systems Integration Ltd",
-          owner: "Account name shown in document bank details",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "A/C",
-          description: "310002224",
-          owner: "Account number shown in document bank details",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "Branch",
-          description: "MAPEERA BRANCH",
-          owner: "Bank branch shown in document bank details",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "SWIFT",
-          description: "CERBUGKA",
-          owner: "SWIFT code shown in document bank details",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "Exchange rate (UGX to UGX)",
-          description: "1",
-          owner: "UGX per 1 UGX; used for quotations.",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "Exchange rate (USD to UGX)",
-          description: "3750",
-          owner: "UGX per 1 USD; used for quotations.",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "Exchange rate (EUR to UGX)",
-          description: "Not configured",
-          owner: "Set UGX per 1 EUR before creating a EUR quotation.",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "Exchange rate (KES to UGX)",
-          description: "Not configured",
-          owner: "Set UGX per 1 KES before creating a KES quotation.",
-          status: "Active",
-        },
-        {
-          category: "Localization",
-          title: "Time zone and date format",
-          description: "EAT (UTC+3) · DD/MM/YYYY",
-          owner: "Display timezone and date format",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "Default quotation validity",
-          description: "30 calendar days",
-          owner: "Default period for customer quotations",
-          status: "Active",
-        },
-        {
-          category: "Projects",
-          title: "Deadline warning",
-          description: "7 days before due date",
-          owner: "Local dashboard deadline warning",
-          status: "Active",
-        },
-        {
-          category: "Finance",
-          title: "Default tax rate",
-          description: "18%",
-          owner: "Illustrative demo value only",
-          status: "Active",
-        },
-        ...REFERENCE_FORMAT_MODULES.map(([key, label]) => ({
-          category: "Numbering",
-          title: `Reference format · ${key}`,
-          description: "{PREFIX}-{YYYY}-{SEQ}",
-          owner: `${label} reference template. Use {PREFIX}, {YYYY}, and {SEQ} (3-digit sequence).`,
-          status: "Active",
-        })),
-        {
-          category: "Projects",
-          title: "Default project statuses",
-          description: "Planning, In progress, At risk, On hold, Completed, Cancelled",
-          owner: "Statuses available in the project form",
-          status: "Active",
-        },
-        {
-          category: "Notifications",
-          title: "In-app notifications",
-          description: "Enabled",
-          owner: "Local demo notifications only",
-          status: "Active",
-        },
-        {
-          category: "Security",
-          title: "Session access",
-          description: "Demo user · no authentication",
-          owner: "Authentication must be connected before production use",
-          status: "Active",
-        },
-      ],
     },
   ),
   moduleConfig(
@@ -1383,54 +770,63 @@ export const DEMO_MODULES: DemoModule[] = [
         { key: "title", label: "Summary", required: true },
         { key: "description", label: "Details", type: "textarea" },
       ],
-      seeds: [
-        {
-          date: "2026-10-24T08:32:00+03:00",
-          owner: "Miriam Atim",
-          category: "Invoice updated",
-          counterparty: "INV-2026-071",
-          title: "Invoice due date changed",
-          description:
-            "Due date changed from 20/10/2026 to 30/10/2026. Reason: customer PO confirmation.",
-          status: "Recorded",
-        },
-        {
-          date: "2026-10-23T16:14:00+03:00",
-          owner: "Rita Namutebi",
-          category: "Voucher submitted",
-          counterparty: "PV-2026-042",
-          title: "Payment voucher submitted for review",
-          description: "Project purchase · UGX 4,250,000.",
-          status: "Recorded",
-        },
-        {
-          date: "2026-10-22T11:05:00+03:00",
-          owner: "Daniel Kato",
-          category: "Project progress",
-          counterparty: "PRJ-2026-014",
-          title: "Status updated",
-          description: "Updated status to In progress.",
-          status: "Recorded",
-        },
-      ],
     },
   ),
 ];
 
-export const DEMO_STORAGE_KEY = "pureflex-erp-demo:v1";
-const PROJECT_COMMENTS_STORAGE_KEY = "pureflex-erp-project-comments:v1";
+const LEGACY_DEMO_STORAGE_KEYS = ["pureflex-erp-demo:v1", "pureflex-erp-project-comments:v1"];
+
+type DefaultSetting = {
+  category: string;
+  title: string;
+  description: string;
+  owner?: string;
+};
+
+const DEFAULT_SETTINGS: DefaultSetting[] = [
+  {
+    category: "Company profile",
+    title: "Company name",
+    description: "Pureflex Systems Integration Ltd",
+    owner: "Printed on company documents.",
+  },
+  { category: "Company profile", title: "TIN", description: "", owner: "Company tax ID." },
+  { category: "Company profile", title: "Location", description: "" },
+  { category: "Company profile", title: "Address", description: "" },
+  { category: "Company profile", title: "Phone numbers", description: "" },
+  { category: "Company profile", title: "Email", description: "" },
+  { category: "Company profile", title: "Website", description: "" },
+  { category: "Company profile", title: "Bank account name", description: "" },
+  { category: "Company profile", title: "A/C", description: "" },
+  { category: "Company profile", title: "Branch", description: "" },
+  { category: "Company profile", title: "SWIFT", description: "" },
+  { category: "Localization", title: "Default currency", description: "UGX" },
+  { category: "Localization", title: "Time zone", description: "Africa/Kampala" },
+  { category: "Finance", title: "Default quotation VAT rate (%)", description: "18" },
+  ...["USD", "EUR", "KES"].map((currency) => ({
+    category: "Finance",
+    title: `Exchange rate (${currency} to UGX)`,
+    description: "",
+    owner: `Set the current ${currency} exchange rate before using this currency.`,
+  })),
+  ...ERP_MODULES.map((module) => ({
+    category: "Numbering",
+    title: `Reference format · ${module.key}`,
+    description: "{PREFIX}-{YYYY}-{SEQ}",
+    owner: `Default reference format for ${module.title}.`,
+  })),
+];
 
 function currentIsoDate() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function makeSeedRecord(module: DemoModule, seed: Partial<DemoRecord>, index: number): DemoRecord {
+function makeRecord(module: ErpModule, seed: Partial<ErpRecord>, index: number): ErpRecord {
   const now = new Date().toISOString();
   return {
-    id: `${module.key}-${index + 1}`,
     reference:
       seed.reference ?? `${module.referencePrefix}-2026-${String(index + 1).padStart(3, "0")}`,
-    title: seed.title ?? `${module.title} example record`,
+    title: seed.title ?? `${module.title} record`,
     counterparty: seed.counterparty ?? "",
     project: seed.project ?? "",
     date: seed.date ?? currentIsoDate(),
@@ -1438,127 +834,133 @@ function makeSeedRecord(module: DemoModule, seed: Partial<DemoRecord>, index: nu
     amount: seed.amount ?? 0,
     currency: seed.currency ?? "UGX",
     exchangeRate:
-      seed.exchangeRate ?? (seed.currency === undefined || seed.currency === "UGX" ? 1 : 0),
+      seed["exchangeRate"] ?? (seed.currency === undefined || seed.currency === "UGX" ? 1 : 0),
     status: module.key === "receipts" ? "" : (seed.status ?? module.statuses[0] ?? "Draft"),
-    owner: seed.owner ?? "Miriam Atim",
+    owner: seed.owner ?? "",
     description: seed.description ?? "",
     category: seed.category ?? "",
     isRead: seed.isRead ?? true,
     archived: false,
     createdAt: now,
     updatedAt: now,
-    history: [{ action: "Created in demo workspace", actor: "Miriam Atim", at: now }],
+    history: [{ action: "Created", actor: "Local user", at: now }],
     ...seed,
-    id: `${module.key}-${index + 1}`,
-  } as DemoRecord;
+    id: seed.id ?? createId(module.key),
+  } as ErpRecord;
 }
 
-function createInitialState(): Record<string, DemoRecord[]> {
-  return Object.fromEntries(
-    DEMO_MODULES.map((module) => [
-      module.key,
-      module.seeds.map((seed, index) => makeSeedRecord(module, seed, index)),
-    ]),
+function createInitialState(): Record<string, ErpRecord[]> {
+  return Object.fromEntries(ERP_MODULES.map((module) => [module.key, []]));
+}
+
+function createMissingDefaultSettings(existing: ErpRecord[]) {
+  const module = ERP_MODULES.find((item) => item.key === "settings");
+  if (!module) throw new Error("The system settings module is unavailable.");
+
+  const existingKeys = new Set(
+    existing.map((record) => `${record.category.toLowerCase()}\u0000${record.title.toLowerCase()}`),
   );
+  return DEFAULT_SETTINGS.flatMap((setting, index) => {
+    const key = `${setting.category.toLowerCase()}\u0000${setting.title.toLowerCase()}`;
+    if (existingKeys.has(key)) return [];
+
+    const slug = `${setting.category}-${setting.title}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    return [
+      makeRecord(
+        module,
+        {
+          id: `default-setting-${slug}`,
+          reference: `SET-DEFAULT-${slug.toUpperCase()}`,
+          title: setting.title,
+          category: setting.category,
+          description: setting.description,
+          owner: setting.owner ?? "",
+          status: "Active",
+        },
+        existing.length + index,
+      ),
+    ];
+  });
 }
 
 const serverState = createInitialState();
 let recordsByModule = serverState;
-let loadedFromStorage = false;
 let projectCommentsById: Record<string, ProjectComment[]> = {};
-let loadedProjectComments = false;
+let sqliteLoaded = false;
+let persistenceQueue = Promise.resolve();
+let persistenceError: unknown = null;
+let hasPersistenceError = false;
 const listeners = new Set<() => void>();
 
 function notify() {
   listeners.forEach((listener) => listener());
 }
 
-function loadStoredState() {
-  if (loadedFromStorage || typeof window === "undefined") return;
-  loadedFromStorage = true;
-  const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
-  if (!raw) return;
+function clearLegacyBrowserRecords() {
+  if (typeof window === "undefined") return;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("Stored demo data has an invalid format.");
+    for (const key of LEGACY_DEMO_STORAGE_KEYS) {
+      window.localStorage.removeItem(key);
     }
-    const initialState = createInitialState();
-    const storedState = parsed as Record<string, DemoRecord[]>;
-    const storedModules = Object.fromEntries(
-      Object.entries(storedState).filter(([moduleKey]) => moduleKey !== "approvals"),
-    ) as Record<string, DemoRecord[]>;
-    const bankSettingTitleMap: Record<string, string> = {
-      "Bank account number": "A/C",
-      "Bank branch": "Branch",
-      "Bank SWIFT code": "SWIFT",
-    };
-    const storedSettings = Array.isArray(storedState.settings)
-      ? storedState.settings
-          .map((setting) => ({
-            ...setting,
-            title: bankSettingTitleMap[setting.title] ?? setting.title,
-          }))
-          .filter(
-            (setting) =>
-              ![
-                "Project reference format",
-                "Customer invoice format",
-                "Invoice review threshold",
-              ].includes(setting.title) && setting.category !== "Approvals",
-          )
-      : [];
-    recordsByModule = {
-      ...initialState,
-      ...storedModules,
-      ...(Array.isArray(storedModules.notifications)
-        ? {
-            notifications: storedModules.notifications.filter(
-              (notification) => notification.category !== "Approval",
-            ),
-          }
-        : {}),
-      settings: [
-        ...storedSettings,
-        ...(initialState.settings ?? []).filter(
-          (setting) =>
-            !storedSettings.some((stored) => stored.title === setting.title) &&
-            ![
-              "Project reference format",
-              "Customer invoice format",
-              "Invoice review threshold",
-            ].includes(setting.title) &&
-            setting.category !== "Approvals",
-        ),
-      ],
-    };
+    window.localStorage.removeItem("pureflex-theme");
+    for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+      const key = window.localStorage.key(index);
+      if (key?.startsWith("pureflex-preference:")) window.localStorage.removeItem(key);
+    }
   } catch (error) {
-    console.error("Unable to load saved demo data; starting with sample records.", error);
-    recordsByModule = createInitialState();
+    console.error("Unable to clear old browser-stored ERP records.", error);
   }
 }
 
 function persistAndNotify() {
-  if (typeof window !== "undefined") {
-    window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(recordsByModule));
-  }
   notify();
+  if (!sqliteLoaded || typeof window === "undefined") return;
+
+  const snapshot: SqliteSnapshot = JSON.parse(
+    JSON.stringify({ recordsByModule, projectCommentsById }),
+  ) as SqliteSnapshot;
+  persistenceQueue = persistenceQueue.then(async () => {
+    await saveSqliteSnapshot({ data: snapshot });
+    persistenceError = null;
+    hasPersistenceError = false;
+  });
+  persistenceQueue = persistenceQueue.catch((error: unknown) => {
+    persistenceError = error;
+    hasPersistenceError = true;
+    console.error("Unable to persist ERP records to SQLite.", error);
+    const message = error instanceof Error ? error.message : "The SQLite save failed.";
+    window.dispatchEvent(new CustomEvent("sqlite-persistence-error", { detail: message }));
+  });
 }
 
-function loadProjectComments() {
-  if (loadedProjectComments || typeof window === "undefined") return;
-  loadedProjectComments = true;
-  const raw = window.localStorage.getItem(PROJECT_COMMENTS_STORAGE_KEY);
-  if (!raw) return;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("Stored project comments have an invalid format.");
-    }
-    projectCommentsById = parsed as Record<string, ProjectComment[]>;
-  } catch (error) {
-    console.error("Unable to load saved project comments; starting with no comments.", error);
-    projectCommentsById = {};
+export async function flushSqliteWrites() {
+  await persistenceQueue;
+  if (hasPersistenceError) throw persistenceError;
+}
+
+export async function retrySqlitePersistence() {
+  persistAndNotify();
+  await flushSqliteWrites();
+}
+
+export function hydrateSqliteStore(snapshot: SqliteSnapshot) {
+  const emptyState = createInitialState();
+  for (const [moduleKey, records] of Object.entries(snapshot.recordsByModule)) {
+    if (moduleKey in emptyState) emptyState[moduleKey] = records;
+  }
+  const missingSettings = createMissingDefaultSettings(emptyState["settings"] ?? []);
+  emptyState["settings"] = [...(emptyState["settings"] ?? []), ...missingSettings];
+  recordsByModule = emptyState;
+  projectCommentsById = snapshot.projectCommentsById;
+  sqliteLoaded = true;
+  clearLegacyBrowserRecords();
+  if (missingSettings.length) {
+    persistAndNotify();
+  } else {
+    notify();
   }
 }
 
@@ -1577,7 +979,6 @@ export function useProjectComments(projectId: string) {
 const EMPTY_PROJECT_COMMENTS: ProjectComment[] = [];
 
 export function getProjectComments(projectId: string) {
-  loadProjectComments();
   return projectCommentsById[projectId] ?? EMPTY_PROJECT_COMMENTS;
 }
 
@@ -1587,16 +988,14 @@ export function addProjectComment(
   taggedUser?: string,
   recordLinks: ProjectCommentRecordLink[] = [],
 ) {
-  loadStoredState();
-  loadProjectComments();
-  const project = (recordsByModule.projects ?? []).find((record) => record.id === projectId);
+  const project = (recordsByModule["projects"] ?? []).find((record) => record.id === projectId);
   if (!project || project.archived) {
     throw new Error("Comments can only be added to an active project.");
   }
   const tagged = taggedUser?.trim();
   if (
     tagged &&
-    !(recordsByModule.users ?? []).some(
+    !(recordsByModule["users"] ?? []).some(
       (user) => user.title === tagged && user.status === "Active" && !user.archived,
     )
   ) {
@@ -1649,7 +1048,7 @@ export function addProjectComment(
     projectId,
     body: text,
     stage: project.status,
-    actor: "Miriam Atim",
+    actor: "Local user",
     createdAt: new Date().toISOString(),
     ...(tagged ? { taggedUser: tagged } : {}),
     ...(linkedRecords.length ? { linkedRecords } : {}),
@@ -1658,9 +1057,6 @@ export function addProjectComment(
     ...projectCommentsById,
     [projectId]: [...(projectCommentsById[projectId] ?? []), comment],
   };
-  if (typeof window !== "undefined") {
-    window.localStorage.setItem(PROJECT_COMMENTS_STORAGE_KEY, JSON.stringify(projectCommentsById));
-  }
   appendAudit({
     action: "Project comment added",
     reference: project.reference,
@@ -1688,9 +1084,9 @@ function appendAudit(event: {
   at: string;
   reason?: string;
 }) {
-  const module = DEMO_MODULES.find((item) => item.key === "audit");
+  const module = ERP_MODULES.find((item) => item.key === "audit");
   if (!module) return;
-  const record = makeSeedRecord(
+  const record = makeRecord(
     module,
     {
       reference: createId("AUD"),
@@ -1700,7 +1096,7 @@ function appendAudit(event: {
       description: event.reason
         ? `${event.description} Reason: ${event.reason}`
         : event.description,
-      owner: "Miriam Atim",
+      owner: "Local user",
       date: event.at,
       status: "Recorded",
     },
@@ -1708,19 +1104,14 @@ function appendAudit(event: {
   );
   recordsByModule = {
     ...recordsByModule,
-    audit: [record, ...(recordsByModule.audit ?? [])],
+    audit: [record, ...(recordsByModule["audit"] ?? [])],
   };
 }
 
-function appendIssueNotification(
-  title: string,
-  description: string,
-  issue: DemoRecord,
-  at: string,
-) {
-  const module = DEMO_MODULES.find((item) => item.key === "notifications");
+function appendIssueNotification(title: string, description: string, issue: ErpRecord, at: string) {
+  const module = ERP_MODULES.find((item) => item.key === "notifications");
   if (!module) return;
-  const record = makeSeedRecord(
+  const record = makeRecord(
     module,
     {
       title,
@@ -1735,16 +1126,15 @@ function appendIssueNotification(
   );
   recordsByModule = {
     ...recordsByModule,
-    notifications: [record, ...(recordsByModule.notifications ?? [])],
+    notifications: [record, ...(recordsByModule["notifications"] ?? [])],
   };
 }
 
 function getSnapshot() {
-  loadStoredState();
   return recordsByModule;
 }
 
-export function useDemoRecords(moduleKey: string) {
+export function useRecords(moduleKey: string) {
   const snapshot = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
@@ -1756,32 +1146,46 @@ export function useDemoRecords(moduleKey: string) {
   return snapshot[moduleKey] ?? [];
 }
 
-export function getDemoRecords(moduleKey: string) {
-  loadStoredState();
+export function getRecords(moduleKey: string) {
   return recordsByModule[moduleKey] ?? [];
 }
 
 export function closeOverdueProjects(today: string) {
-  const overdueProjects = getDemoRecords("projects").filter(
+  const overdueProjects = getRecords("projects").filter(
     (project) =>
       !project.archived &&
       project.dueDate &&
       project.dueDate.slice(0, 10) <= today &&
       !["completed", "closed", "cancelled"].includes(project.status.toLowerCase()),
   );
-  return overdueProjects.map((project) =>
-    saveDemoRecord("projects", { status: "Closed" }, project.id),
-  );
+  return overdueProjects.map((project) => saveRecord("projects", { status: "Closed" }, project.id));
 }
 
 export function getExchangeRateToUGX(
   currency: string,
-  settings: DemoRecord[] = getDemoRecords("settings"),
+  settings: ErpRecord[] = getRecords("settings"),
 ): number | undefined {
+  if (currency === "UGX") return 1;
   const setting = settings.find((record) => record.title === `Exchange rate (${currency} to UGX)`);
   if (!setting || setting.status !== "Active") return undefined;
   const rate = Number(setting.description.replace(/[,\s]/g, ""));
   return Number.isFinite(rate) && rate > 0 ? rate : undefined;
+}
+
+export function getDefaultCurrency(settings: ErpRecord[] = getRecords("settings")) {
+  const value = settings.find(
+    (record) => record.title === "Default currency" && record.status === "Active",
+  )?.description;
+  return value && ["UGX", "USD", "EUR", "KES"].includes(value) ? value : "UGX";
+}
+
+export function getDefaultQuotationVatRate(settings: ErpRecord[] = getRecords("settings")) {
+  const value = Number(
+    settings.find(
+      (record) => record.title === "Default quotation VAT rate (%)" && record.status === "Active",
+    )?.description ?? 18,
+  );
+  return Number.isFinite(value) && value >= 0 ? value : 18;
 }
 
 export function isValidReferenceFormat(template: string) {
@@ -1795,9 +1199,9 @@ export function isValidReferenceFormat(template: string) {
 }
 
 export function generateNextReference(
-  module: DemoModule,
-  records: DemoRecord[],
-  settings: DemoRecord[] = getDemoRecords("settings"),
+  module: ErpModule,
+  records: ErpRecord[],
+  settings: ErpRecord[] = getRecords("settings"),
   year = new Date().getFullYear(),
 ) {
   const setting = settings.find(
@@ -1838,24 +1242,23 @@ export function generateNextReference(
 }
 
 export function calculateReceiptOutstandingBalance(
-  invoice: Pick<DemoRecord, "amount"> & Partial<Pick<DemoRecord, "outstandingBalance">>,
+  invoice: Pick<ErpRecord, "amount"> & Partial<Pick<ErpRecord, "outstandingBalance">>,
   receiptTotal: number,
 ) {
   return Number(invoice.amount || 0) + Number(invoice["outstandingBalance"] || 0) - receiptTotal;
 }
 
-export function saveDemoRecord(
+export function saveRecord(
   moduleKey: string,
-  values: Partial<DemoRecord>,
+  values: Partial<ErpRecord>,
   id?: string,
   reason?: string,
 ) {
-  loadStoredState();
-  const module = DEMO_MODULES.find((item) => item.key === moduleKey);
-  if (!module) throw new Error(`Unknown demo module "${moduleKey}".`);
+  const module = ERP_MODULES.find((item) => item.key === moduleKey);
+  if (!module) throw new Error(`Unknown ERP module "${moduleKey}".`);
   const now = new Date().toISOString();
   const previous = id ? (recordsByModule[moduleKey] ?? []).find((row) => row.id === id) : undefined;
-  const actor = "Miriam Atim";
+  const actor = "Local user";
   const historyEntry = {
     action: previous ? "Updated" : "Created",
     actor,
@@ -1873,8 +1276,8 @@ export function saveDemoRecord(
         }
       : {}),
   };
-  const next: DemoRecord = {
-    ...(previous ?? makeSeedRecord(module, {}, recordsByModule[moduleKey]?.length ?? 0)),
+  const next: ErpRecord = {
+    ...(previous ?? makeRecord(module, {}, recordsByModule[moduleKey]?.length ?? 0)),
     ...values,
     id: previous?.id ?? createId(moduleKey),
     createdAt: previous?.createdAt ?? now,
@@ -1921,8 +1324,7 @@ function formatHistoryValue(value: unknown) {
   return JSON.stringify(value);
 }
 
-export function archiveDemoRecord(moduleKey: string, id: string, archived = true, reason?: string) {
-  loadStoredState();
+export function archiveRecord(moduleKey: string, id: string, archived = true, reason?: string) {
   const current = recordsByModule[moduleKey] ?? [];
   recordsByModule = {
     ...recordsByModule,
@@ -1936,7 +1338,7 @@ export function archiveDemoRecord(moduleKey: string, id: string, archived = true
               ...row.history,
               {
                 action: archived ? "Archived" : "Restored",
-                actor: "Miriam Atim",
+                actor: "Local user",
                 at: new Date().toISOString(),
                 ...(reason ? { reason } : {}),
               },
@@ -1961,13 +1363,36 @@ export function archiveDemoRecord(moduleKey: string, id: string, archived = true
   persistAndNotify();
 }
 
-export function resetDemoData() {
-  recordsByModule = createInitialState();
-  loadedFromStorage = true;
-  projectCommentsById = {};
-  loadedProjectComments = true;
-  if (typeof window !== "undefined") {
-    window.localStorage.removeItem(PROJECT_COMMENTS_STORAGE_KEY);
+export function deleteRecord(moduleKey: string, id: string) {
+  const module = ERP_MODULES.find((item) => item.key === moduleKey);
+  if (!module) throw new Error(`Unknown ERP module "${moduleKey}".`);
+  const current = recordsByModule[moduleKey] ?? [];
+  const record = current.find((row) => row.id === id);
+  if (!record) return false;
+
+  recordsByModule = {
+    ...recordsByModule,
+    [moduleKey]: current.filter((row) => row.id !== id),
+  };
+  if (moduleKey !== "audit" && moduleKey !== "notifications") {
+    appendAudit({
+      action: "Deleted",
+      reference: record.reference,
+      title: record.title,
+      description: "Permanently deleted from the local register.",
+      at: new Date().toISOString(),
+    });
   }
+  persistAndNotify();
+  return true;
+}
+
+export function resetRecordStore() {
+  recordsByModule = createInitialState();
+  projectCommentsById = {};
+  sqliteLoaded = false;
+  persistenceError = null;
+  hasPersistenceError = false;
+  clearLegacyBrowserRecords();
   persistAndNotify();
 }

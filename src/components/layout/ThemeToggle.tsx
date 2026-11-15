@@ -1,24 +1,13 @@
 import { useEffect, useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { usePreference } from "@/lib/preferences";
 
 type ThemePreference = "system" | "light" | "dark";
 type Theme = "light" | "dark";
-const THEME_STORAGE_KEY = "pureflex-theme";
-
-function readPreference(): ThemePreference {
-  if (typeof window === "undefined") return "system";
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
-  } catch (error) {
-    console.error("Unable to read the saved appearance preference.", error);
-    return "system";
-  }
-}
 
 export function ThemeToggle() {
-  const [preference, setPreference] = useState<ThemePreference>(readPreference);
+  const { value: preference, save } = usePreference<ThemePreference>("appearance", "system");
   const [systemTheme, setSystemTheme] = useState<Theme>(() =>
     typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches
       ? "dark"
@@ -44,12 +33,7 @@ export function ThemeToggle() {
   const cycleTheme = () => {
     const nextPreference: ThemePreference =
       preference === "system" ? "light" : preference === "light" ? "dark" : "system";
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, nextPreference);
-    } catch (error) {
-      console.error("Unable to save the appearance preference.", error);
-    }
-    setPreference(nextPreference);
+    save.mutate(nextPreference);
   };
   const nextPreference =
     preference === "system" ? "light" : preference === "light" ? "dark" : "system";

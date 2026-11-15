@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/setup")({
   ssr: false,
-  head: () => ({ meta: [{ title: "Setup unavailable in demo — Pureflex ERP" }] }),
+  head: () => ({ meta: [{ title: "Setup — Pureflex ERP" }] }),
   component: SetupPage,
 });
 
@@ -15,17 +15,17 @@ function SetupPage() {
   return (
     <AuthLayout
       title="First-time setup"
-      description="Administrator provisioning requires the backend and is disabled in local demo mode."
+      description="Authentication is not enabled for this local SQLite workspace."
     >
       <div className="space-y-4">
         <Alert>
           <DatabaseZap className="size-4" />
           <AlertDescription>
-            No account or administrator data will be created while Supabase is disconnected.
+            No account setup is required. Protect the local server from network access.
           </AlertDescription>
         </Alert>
         <Button className="w-full" onClick={() => router.history.push("/dashboard")}>
-          Return to demo dashboard
+          Return to dashboard
         </Button>
       </div>
     </AuthLayout>

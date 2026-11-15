@@ -14,23 +14,23 @@ export type CurrentUser = {
   hasRole: (role: AppRole) => boolean;
 };
 
-const demoRoles: AppRole[] = ["admin", "executive_manager", "finance", "technical"];
+const localRoles: AppRole[] = ["admin", "executive_manager", "finance", "technical"];
 
-export const demoUser: CurrentUser = {
-  id: "demo-user",
-  email: "miriam@pureflex.ug",
-  profile: { full_name: "Miriam Atim", is_active: true },
-  roles: demoRoles,
+export const localUser: CurrentUser = {
+  id: "local-user",
+  email: "",
+  profile: { full_name: "Local user", is_active: true },
+  roles: localRoles,
   isStaff: true,
   isAdmin: true,
   isManager: true,
-  hasRole: (role) => demoRoles.includes(role),
+  hasRole: (role) => localRoles.includes(role),
 };
 
 export const currentUserQuery = queryOptions({
-  queryKey: ["current-user", "demo"],
+  queryKey: ["current-user", "local"],
   staleTime: Infinity,
-  queryFn: async () => demoUser,
+  queryFn: async () => localUser,
 });
 
 export function useCurrentUser() {

@@ -11,18 +11,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { DemoModule, DemoRecord } from "@/lib/demo-store";
+import type { ErpModule, ErpRecord } from "@/lib/record-store";
 
-type ImportedRow = { values: Partial<DemoRecord>; line: number; error?: string };
+type ImportedRow = { values: Partial<ErpRecord>; line: number; error?: string };
 
 export function ImportCsvDialog({
   module,
   records,
   onImport,
 }: {
-  module: DemoModule;
-  records: DemoRecord[];
-  onImport: (rows: Partial<DemoRecord>[]) => void;
+  module: ErpModule;
+  records: ErpRecord[];
+  onImport: (rows: Partial<ErpRecord>[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [headers, setHeaders] = useState<string[]>([]);
@@ -36,11 +36,12 @@ export function ImportCsvDialog({
     const existing = new Set(records.map((record) => record.reference.toLowerCase()));
     const references = new Set<string>();
     return rows.map((cells, index) => {
-      const values: Partial<DemoRecord> = {};
+      const values: Partial<ErpRecord> = {};
       for (const field of module.fields) {
         const header = mapping[field.key];
+        if (!header) continue;
         const column = headers.indexOf(header);
-        if (!header || column < 0) continue;
+        if (column < 0) continue;
         const cell = cells[column]?.trim() ?? "";
         if (field.type === "number" && cell) values[field.key] = Number(cell);
         else if (field.type === "checkbox") values[field.key] = /^(true|yes|1)$/i.test(cell);

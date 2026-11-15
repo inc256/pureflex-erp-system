@@ -54,7 +54,7 @@ export function AccountMenu({ me }: { me: CurrentUser }) {
               <div className="flex flex-wrap items-center gap-1.5">
                 <p className="min-w-0 truncate text-sm font-semibold text-foreground">{name}</p>
                 <span className="inline-flex shrink-0 items-center rounded-full border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                  Demo user
+                  Local session · no authentication
                 </span>
               </div>
               <p className="mt-1 truncate text-xs text-muted-foreground">{me.email}</p>
@@ -82,7 +82,7 @@ export function AccountMenu({ me }: { me: CurrentUser }) {
           onSelect={() => router.history.push("/auth")}
           className="min-h-10 rounded-lg px-3 font-medium text-muted-foreground focus:text-destructive"
         >
-          <LogOut /> Exit demo workspace
+          <LogOut /> Return to entry page
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

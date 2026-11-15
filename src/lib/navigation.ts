@@ -16,7 +16,7 @@ export type NavItem = {
   title: string;
   url: string;
   icon: LucideIcon;
-  status: "demo";
+  status: "local";
   access?: "admin" | "manager";
 };
 
@@ -25,34 +25,34 @@ export type NavGroup = { label: string; items: NavItem[] };
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Overview",
-    items: [{ title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, status: "demo" }],
+    items: [{ title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, status: "local" }],
   },
   {
     label: "Quotation",
-    items: [{ title: "Quotations", url: "/quotations", icon: FileText, status: "demo" }],
+    items: [{ title: "Quotations", url: "/quotations", icon: FileText, status: "local" }],
   },
   {
     label: "Updates",
-    items: [{ title: "Notifications", url: "/notifications", icon: Bell, status: "demo" }],
+    items: [{ title: "Notifications", url: "/notifications", icon: Bell, status: "local" }],
   },
   {
     label: "Project progress",
-    items: [{ title: "Projects", url: "/projects", icon: FolderKanban, status: "demo" }],
+    items: [{ title: "Projects", url: "/projects", icon: FolderKanban, status: "local" }],
   },
   {
     label: "Transactions",
     items: [
-      { title: "Customer Invoices", url: "/invoices", icon: Receipt, status: "demo" },
-      { title: "LPO & PO", url: "/lpos", icon: ShoppingCart, status: "demo" },
-      { title: "Payment Vouchers", url: "/payment-vouchers", icon: Banknote, status: "demo" },
-      { title: "Delivery Notes", url: "/deliveries", icon: PackageCheck, status: "demo" },
+      { title: "Customer Invoices", url: "/invoices", icon: Receipt, status: "local" },
+      { title: "LPO & PO", url: "/lpos", icon: ShoppingCart, status: "local" },
+      { title: "Payment Vouchers", url: "/payment-vouchers", icon: Banknote, status: "local" },
+      { title: "Delivery Notes", url: "/deliveries", icon: PackageCheck, status: "local" },
     ],
   },
   {
     label: "Administration",
     items: [
-      { title: "User Management", url: "/users", icon: UsersRound, status: "demo" },
-      { title: "System Settings", url: "/settings", icon: Settings, status: "demo" },
+      { title: "User Management", url: "/users", icon: UsersRound, status: "local" },
+      { title: "System Settings", url: "/settings", icon: Settings, status: "local" },
     ],
   },
 ];

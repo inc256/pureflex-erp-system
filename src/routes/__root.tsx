@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   Outlet,
   Link,
@@ -8,10 +8,13 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { hydrateSqliteStore } from "../lib/record-store";
+import { loadSqliteSnapshot } from "../lib/sqlite.functions";
+import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -131,9 +134,69 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={200}>
-        <Outlet />
+        <SqliteApp />
         <Toaster richColors closeButton position="top-right" />
       </TooltipProvider>
     </QueryClientProvider>
   );
+}
+
+function SqliteApp() {
+  const [ready, setReady] = useState(false);
+  const database = useQuery({
+    queryKey: ["sqlite-state"],
+    queryFn: () => loadSqliteSnapshot(),
+    retry: false,
+    staleTime: Infinity,
+    enabled: typeof window !== "undefined",
+  });
+
+  useEffect(() => {
+    if (!database.data) return;
+    hydrateSqliteStore(database.data);
+    setReady(true);
+  }, [database.data]);
+
+  useEffect(() => {
+    const handlePersistenceError = (event: Event) => {
+      const message = (event as CustomEvent<string>).detail;
+      toast.error("Could not save changes to SQLite.", {
+        description: message,
+      });
+    };
+    window.addEventListener("sqlite-persistence-error", handlePersistenceError);
+    return () => window.removeEventListener("sqlite-persistence-error", handlePersistenceError);
+  }, []);
+
+  if (database.isError) {
+    const message =
+      database.error instanceof Error
+        ? database.error.message
+        : "The local SQLite database could not be opened.";
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-6">
+        <section className="max-w-lg space-y-3 rounded-xl border bg-card p-6 shadow-sm">
+          <h1 className="text-lg font-semibold">SQLite database unavailable</h1>
+          <p className="text-sm text-muted-foreground">{message}</p>
+          <button
+            type="button"
+            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+            onClick={() => void database.refetch()}
+          >
+            Retry
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (!ready) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
+        Opening the local SQLite database…
+      </main>
+    );
+  }
+
+  return <Outlet />;
 }

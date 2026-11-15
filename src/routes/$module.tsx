@@ -1,5 +1,13 @@
 import { createFileRoute, notFound, useRouter, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   Archive,
   ArrowDown,
@@ -15,6 +23,7 @@ import {
   Plus,
   Search,
   Check,
+  UserRound,
   X,
   RotateCcw,
   Trash2,
@@ -25,6 +34,10 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import { DataTable, type Column, type TableFilter } from "@/components/common/DataTable";
 import { NativeSelect } from "@/components/common/FormField";
+import {
+  LinkedPurchaseOrderSelect,
+  type LinkedPurchaseOrderOption,
+} from "@/components/common/LinkedPurchaseOrderSelect";
 import { ImportCsvDialog } from "@/components/common/ImportCsvDialog";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -43,26 +56,37 @@ import {
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
-  DEMO_MODULES,
+  ERP_MODULES,
   addProjectComment,
-  archiveDemoRecord,
+  archiveRecord,
   calculateReceiptOutstandingBalance,
   closeOverdueProjects,
+  deleteRecord,
   generateNextReference,
-  getDemoRecords,
+  getRecords,
   isValidReferenceFormat,
   getProjectComments,
-  saveDemoRecord,
+  flushSqliteWrites,
+  getDefaultCurrency,
+  getDefaultQuotationVatRate,
+  retrySqlitePersistence,
+  saveRecord,
   useProjectComments,
-  useDemoRecords,
+  useRecords,
   getExchangeRateToUGX,
-  type DemoField,
-  type DemoModule,
-  type DemoRecord,
+  type ErpField,
+  type ErpModule,
+  type ErpRecord,
   type ProjectCommentRecordLink,
   type ProjectUpdate,
-} from "@/lib/demo-store";
+} from "@/lib/record-store";
 import { formatDate, formatDateTime, formatMoney, todayEAT } from "@/lib/format";
+import {
+  calculateQuotationCosting,
+  DEFAULT_QUOTATION_COSTING,
+  type QuotationCostingResult,
+} from "@/lib/quotation-costing";
+import { useCurrentUser } from "@/lib/session";
 import {
   createTransactionDocument,
   TRANSACTION_DOCUMENT_MODULES,
@@ -122,7 +146,7 @@ const CUSTOMER_DOCUMENT_MODULES = new Set([
   "deliveries",
 ]);
 
-function customerRecipientValues(customer?: DemoRecord) {
+function customerRecipientValues(customer?: ErpRecord) {
   const location = String(customer?.["location"] || customer?.["description"] || "")
     .split("·")[0]
     ?.trim();
@@ -131,6 +155,14 @@ function customerRecipientValues(customer?: DemoRecord) {
     recipientContact: String(customer?.counterparty || ""),
     recipientEmail: String(customer?.owner || ""),
   };
+}
+
+function toPurchaseOrderOptions(orders: ErpRecord[]) {
+  return orders.map((order) => ({
+    reference: order.reference,
+    title: order.title,
+    orderType: String(order["orderType"] || "LPO"),
+  }));
 }
 
 function dateRangeMatches(value: string, range: string) {
@@ -170,7 +202,7 @@ const DATE_RANGE_OPTIONS = [
 
 function ModuleRoute() {
   const { module: moduleKey } = Route.useParams();
-  const module = DEMO_MODULES.find((item) => item.key === moduleKey);
+  const module = ERP_MODULES.find((item) => item.key === moduleKey);
   if (!module) throw notFound();
   return (
     <AppShell>
@@ -179,10 +211,10 @@ function ModuleRoute() {
   );
 }
 
-function ModulePage({ module }: { module: DemoModule }) {
+function ModulePage({ module }: { module: ErpModule }) {
   const router = useRouter();
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
-  const records = useDemoRecords(module.key);
+  const records = useRecords(module.key);
   useEffect(() => {
     if (module.key !== "projects") return;
     closeOverdueProjects(todayEAT());
@@ -202,16 +234,18 @@ function ModulePage({ module }: { module: DemoModule }) {
     : undefined;
   const returnToProjectId = routeSearch.get("fromProject");
   const [showArchived, setShowArchived] = useState(false);
-  const [editing, setEditing] = useState<DemoRecord | null>(null);
+  const [editing, setEditing] = useState<ErpRecord | null>(null);
+  const [editingStep, setEditingStep] = useState(0);
   const [creating, setCreating] = useState(false);
-  const [details, setDetails] = useState<DemoRecord | null>(null);
-  const [archiveTarget, setArchiveTarget] = useState<DemoRecord | null>(null);
+  const [details, setDetails] = useState<ErpRecord | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<ErpRecord | null>(null);
   const [archiveMode, setArchiveMode] = useState<"archive" | "restore">("archive");
   const [archiveReason, setArchiveReason] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<ErpRecord | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const visibleRecords = records.filter((row) => row.archived === showArchived);
-  const filters: TableFilter<DemoRecord>[] = [
+  const filters: TableFilter<ErpRecord>[] = [
     ...(module.action === "audit" || !module.statuses.length
       ? []
       : [
@@ -219,7 +253,7 @@ function ModulePage({ module }: { module: DemoModule }) {
             id: "status",
             label: "Status",
             options: module.statuses.map((status) => ({ value: status, label: status })),
-            predicate: (row: DemoRecord, value: string) => row.status === value,
+            predicate: (row: ErpRecord, value: string) => row.status === value,
           },
         ]),
     {
@@ -234,7 +268,7 @@ function ModulePage({ module }: { module: DemoModule }) {
             id: "dueDate",
             label: "Due date",
             options: DATE_RANGE_OPTIONS,
-            predicate: (row: DemoRecord, value: string) =>
+            predicate: (row: ErpRecord, value: string) =>
               dateRangeMatches(String(row.dueDate ?? ""), value),
           },
         ]
@@ -252,7 +286,7 @@ function ModulePage({ module }: { module: DemoModule }) {
     }
   }
 
-  const columns = useMemo<Column<DemoRecord>[]>(
+  const columns = useMemo<Column<ErpRecord>[]>(
     () =>
       module.columns.map(({ key, label }, index) => ({
         id: String(key),
@@ -263,7 +297,7 @@ function ModulePage({ module }: { module: DemoModule }) {
           ) : (
             renderCell(row, key)
           ),
-        sortValue: (row) => sortableValue(row[key]),
+        sortValue: (row) => sortableValue(row[key] ?? ""),
         csv: (row) => csvValue(row, key),
         ...(key === "reference" ? { className: "whitespace-nowrap" } : {}),
         hideOnMobile: module.columns.length > 4 && index > 2,
@@ -271,7 +305,7 @@ function ModulePage({ module }: { module: DemoModule }) {
     [module],
   );
 
-  const searchText = (row: DemoRecord) =>
+  const searchText = (row: ErpRecord) =>
     [
       row.reference,
       row.title,
@@ -286,18 +320,19 @@ function ModulePage({ module }: { module: DemoModule }) {
   const transactionDocument =
     details && TRANSACTION_DOCUMENT_MODULES.has(module.key)
       ? createTransactionDocument(module.key, details, {
-          settings: getDemoRecords("settings"),
-          users: getDemoRecords("users"),
-          customers: getDemoRecords("customers"),
+          settings: getRecords("settings"),
+          users: getRecords("users"),
+          customers: getRecords("customers"),
         })
       : null;
 
   const startCreate = () => {
     setEditing(null);
+    setEditingStep(0);
     setCreating(true);
   };
 
-  const openRecord = (row: DemoRecord) => {
+  const openRecord = (row: ErpRecord) => {
     if (module.key === "projects") {
       router.history.push(`/projects?project=${encodeURIComponent(row.id)}`);
       return;
@@ -312,18 +347,18 @@ function ModulePage({ module }: { module: DemoModule }) {
   const createFromFile = (file?: File) => {
     if (!file) return;
     const extension = file.name.split(".").pop()?.toUpperCase() ?? "FILE";
-    saveDemoRecord(module.key, {
+    saveRecord(module.key, {
       reference: generateNextReference(module, records),
       title: file.name,
       category: file.type || extension,
-      counterparty: "Local demo metadata only",
+      counterparty: "File metadata only",
       date: todayEAT(),
-      owner: "Miriam Atim",
+      owner: "",
       status: "Metadata only",
       description:
         "The file itself was not uploaded. Connect secure file storage before using real attachments.",
     });
-    toast.info("Saved file metadata only. Binary uploads are disabled in the local demo.");
+    toast.info("Saved file metadata to SQLite. File content is not stored.");
     if (fileInput.current) fileInput.current.value = "";
   };
 
@@ -332,7 +367,7 @@ function ModulePage({ module }: { module: DemoModule }) {
     {
       id: "actions",
       header: "",
-      cell: (row: DemoRecord) => {
+      cell: (row: ErpRecord) => {
         const commentCount =
           module.key === "projects" && !row.archived ? getProjectComments(row.id).length : 0;
         return (
@@ -370,7 +405,7 @@ function ModulePage({ module }: { module: DemoModule }) {
                   size="sm"
                   variant="outline"
                   onClick={() =>
-                    saveDemoRecord(
+                    saveRecord(
                       module.key,
                       { isRead: !row.isRead, status: row.isRead ? "Unread" : "Read" },
                       row.id,
@@ -443,15 +478,27 @@ function ModulePage({ module }: { module: DemoModule }) {
                 )}
               </>
             )}
+            {module.key === "quotations" && (
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={`Delete ${row.reference}`}
+                title="Delete quotation permanently"
+                onClick={() => setDeleteTarget(row)}
+              >
+                <Trash2 />
+              </Button>
+            )}
           </div>
         );
       },
-      className: module.key === "projects" ? "w-32 sm:w-40" : "w-40",
-    } satisfies Column<DemoRecord>,
+      className:
+        module.key === "projects" ? "w-32 sm:w-40" : module.key === "quotations" ? "w-48" : "w-40",
+    } satisfies Column<ErpRecord>,
   ];
 
-  function duplicateProject(row: DemoRecord) {
-    saveDemoRecord(module.key, {
+  function duplicateProject(row: ErpRecord) {
+    saveRecord(module.key, {
       reference: generateNextReference(module, records),
       title: `Copy of ${row.title}`,
       project: `Copy of ${row.title}`,
@@ -470,7 +517,7 @@ function ModulePage({ module }: { module: DemoModule }) {
     );
   }
 
-  function changeRecordStatus(record: DemoRecord, status: string) {
+  function changeRecordStatus(record: ErpRecord, status: string) {
     if (!module.statuses.includes(status) || status === record.status) return undefined;
 
     if (
@@ -483,10 +530,10 @@ function ModulePage({ module }: { module: DemoModule }) {
     }
 
     if (module.key === "projects" && status === "Completed") {
-      const openDeliveries = getDemoRecords("deliveries").filter(
+      const openDeliveries = getRecords("deliveries").filter(
         (delivery) => delivery.project === record.title && delivery.status !== "Delivered",
       );
-      const hasHandoverEvidence = getDemoRecords("documents").some(
+      const hasHandoverEvidence = getRecords("documents").some(
         (document) =>
           document.counterparty.includes(record.title) &&
           /handover/i.test(`${document.title} ${document.category}`),
@@ -505,7 +552,7 @@ function ModulePage({ module }: { module: DemoModule }) {
 
     if (module.key === "projects" && status === "Cancelled") {
       const dependencies = ["invoices", "supplier-invoices", "lpos", "deliveries"]
-        .flatMap((key) => getDemoRecords(key))
+        .flatMap((key) => getRecords(key))
         .filter(
           (linked) =>
             linked.project === record.title &&
@@ -519,7 +566,7 @@ function ModulePage({ module }: { module: DemoModule }) {
       }
     }
 
-    const values: Partial<DemoRecord> = { status };
+    const values: Partial<ErpRecord> = { status };
     if (module.key === "projects") {
       const update: ProjectUpdate = {
         id: globalThis.crypto?.randomUUID?.() ?? `project-update-${Date.now()}`,
@@ -530,7 +577,7 @@ function ModulePage({ module }: { module: DemoModule }) {
       };
       values["scopeProgress"] = JSON.stringify([...readProjectUpdates(record), update]);
     }
-    const updated = saveDemoRecord(module.key, values, record.id);
+    const updated = saveRecord(module.key, values, record.id);
     toast.success(`Status changed to ${status}.`);
     return updated;
   }
@@ -541,18 +588,34 @@ function ModulePage({ module }: { module: DemoModule }) {
       toast.error("Enter a reason before archiving this record.");
       return;
     }
-    archiveDemoRecord(
-      module.key,
-      archiveTarget.id,
-      archiveMode === "archive",
-      archiveReason.trim(),
-    );
+    archiveRecord(module.key, archiveTarget.id, archiveMode === "archive", archiveReason.trim());
     toast.success(
-      archiveMode === "archive"
-        ? "Record archived in this browser."
-        : "Record restored in this browser.",
+      archiveMode === "archive" ? "Record archived in SQLite." : "Record restored in SQLite.",
     );
     setArchiveTarget(null);
+  }
+
+  function deleteQuotation() {
+    if (!deleteTarget) return;
+    const linkedInvoices = getRecords("invoices").filter(
+      (invoice) => invoice["quotation"] === deleteTarget.reference,
+    );
+    const linkedProjects = getRecords("projects").filter(
+      (project) => project["quotation"] === deleteTarget.reference,
+    );
+    if (linkedInvoices.length || linkedProjects.length) {
+      toast.error(
+        `Cannot delete this quotation while it is linked to ${linkedInvoices.length + linkedProjects.length} invoice or project record(s).`,
+      );
+      return;
+    }
+    if (!deleteRecord("quotations", deleteTarget.id)) {
+      toast.error("This quotation was already deleted.");
+      setDeleteTarget(null);
+      return;
+    }
+    toast.success("Quotation permanently deleted from SQLite.");
+    setDeleteTarget(null);
   }
 
   if (module.key === "projects" && selectedProjectId) {
@@ -573,7 +636,7 @@ function ModulePage({ module }: { module: DemoModule }) {
             changeRecordStatus(selectedProject, values.status);
             return;
           }
-          saveDemoRecord("projects", values, selectedProject.id);
+          saveRecord("projects", values, selectedProject.id);
           toast.success("Project details updated.");
         }}
         onOpenLinked={(key, recordId) => {
@@ -599,14 +662,19 @@ function ModulePage({ module }: { module: DemoModule }) {
               : `/${module.key}`,
           )
         }
-        onEdit={(record) => {
+        onEdit={(record, initialStep = 0) => {
           setEditing(record);
+          setEditingStep(initialStep);
+          router.history.push(`/${module.key}`);
+        }}
+        onDelete={(record) => {
+          setDeleteTarget(record);
           router.history.push(`/${module.key}`);
         }}
         onStatusChange={changeRecordStatus}
         onSaveField={(values) => {
           if (!selectedRecord) return;
-          saveDemoRecord(module.key, values, selectedRecord.id);
+          saveRecord(module.key, values, selectedRecord.id);
           toast.success("Details updated.");
         }}
       />
@@ -625,7 +693,7 @@ function ModulePage({ module }: { module: DemoModule }) {
               <ImportCsvDialog
                 module={module}
                 records={records}
-                onImport={(rows) => rows.forEach((row) => saveDemoRecord(module.key, row))}
+                onImport={(rows) => rows.forEach((row) => saveRecord(module.key, row))}
               />
             )}
             {module.action === "document" && (
@@ -662,15 +730,15 @@ function ModulePage({ module }: { module: DemoModule }) {
 
       {module.action === "document" && (
         <p className="rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-foreground">
-          Local demo mode stores document metadata only. File content, preview, and secure downloads
-          require a storage backend.
+          SQLite stores document metadata only. File content, previews, and secure downloads require
+          a separate file-storage service.
         </p>
       )}
       {module.action === "report" && (
         <div className="grid gap-3 sm:grid-cols-3">
           <Summary label="Reporting currency" value="UGX" />
           <Summary label="Calendar year" value="01 Jan – 31 Dec" />
-          <Summary label="Data status" value="Local demo sample" />
+          <Summary label="Data status" value="Local SQLite database" />
         </div>
       )}
 
@@ -694,7 +762,7 @@ function ModulePage({ module }: { module: DemoModule }) {
             dir: module.action === "audit" ? "desc" : "asc",
           }}
           exportName={module.key}
-          viewKey={`demo:${module.key}`}
+          viewKey={`sqlite:${module.key}`}
           onRowClick={openRecord}
           rowClassName={(row) =>
             isOverdueRecord(row) || (module.key === "projects" && row.status === "Closed")
@@ -703,9 +771,7 @@ function ModulePage({ module }: { module: DemoModule }) {
           }
           emptyTitle={showArchived ? "No archived records" : `No ${module.title.toLowerCase()} yet`}
           emptyDescription={
-            showArchived
-              ? "Archived records will appear here."
-              : "Create a record to get started in this local demo workspace."
+            showArchived ? "Archived records will appear here." : "Create a record to get started."
           }
         />
       )}
@@ -713,26 +779,36 @@ function ModulePage({ module }: { module: DemoModule }) {
       <RecordFormDialog
         module={module}
         record={editing}
+        initialStep={editingStep}
         creating={creating}
         records={records}
         onOpenChange={(open) => {
           if (!open) {
             setCreating(false);
             setEditing(null);
+            setEditingStep(0);
           }
         }}
-        onSave={(values) => {
-          saveDemoRecord(
+        onSave={async (values) => {
+          const saved = saveRecord(
             module.key,
             values,
             editing?.id,
             String(values["reason"] ?? "").trim() || undefined,
           );
-          toast.success(
-            editing ? "Changes saved in this browser." : "Record added to the local demo.",
-          );
+          try {
+            await flushSqliteWrites();
+          } catch (error) {
+            if (!editing) {
+              setCreating(false);
+              setEditing(saved);
+            }
+            throw error;
+          }
+          toast.success(editing ? "Changes saved to SQLite." : "Record added to SQLite.");
           setCreating(false);
           setEditing(null);
+          setEditingStep(0);
         }}
       />
 
@@ -741,7 +817,7 @@ function ModulePage({ module }: { module: DemoModule }) {
           <DialogHeader>
             <DialogTitle>{details?.title ?? "Record details"}</DialogTitle>
             <DialogDescription>
-              {details?.reference || module.title} · Local demo record
+              {details?.reference || module.title} · SQLite record
             </DialogDescription>
           </DialogHeader>
           {details && (
@@ -796,6 +872,7 @@ function ModulePage({ module }: { module: DemoModule }) {
               <Button
                 onClick={() => {
                   setEditing(details);
+                  setEditingStep(0);
                   setDetails(null);
                 }}
               >
@@ -843,6 +920,26 @@ function ModulePage({ module }: { module: DemoModule }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete quotation permanently?</DialogTitle>
+            <DialogDescription>
+              {deleteTarget?.reference} will be removed from SQLite and cannot be restored. Its
+              deletion will remain in the audit history.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={deleteQuotation}>
+              <Trash2 /> Delete quotation
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -852,9 +949,9 @@ function RecordStatusControl({
   record,
   onStatusChange,
 }: {
-  module: DemoModule;
-  record: DemoRecord;
-  onStatusChange: (status: string) => DemoRecord | undefined;
+  module: ErpModule;
+  record: ErpRecord;
+  onStatusChange: (status: string) => ErpRecord | undefined;
 }) {
   return (
     <label className="flex items-center gap-2">
@@ -875,31 +972,144 @@ function RecordStatusControl({
   );
 }
 
+function QuotationCostingSummary({ record, onEdit }: { record: ErpRecord; onEdit: () => void }) {
+  const costedItems = readEditableLineItems(String(record["lineItems"] ?? "")).filter(
+    (item) => item.costing?.enabled,
+  );
+
+  return (
+    <section className="space-y-4 rounded-xl border bg-card p-4 shadow-sm sm:p-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold">Internal costing</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Cost breakdown and selling prices are internal and do not appear on the customer quote.
+          </p>
+        </div>
+        {!record.archived && (
+          <Button size="sm" onClick={onEdit}>
+            Edit costing
+          </Button>
+        )}
+      </header>
+      {costedItems.length ? (
+        <div className="space-y-3">
+          {costedItems.map((item, index) => {
+            const result = quotationCostingResult(item.costing);
+            return (
+              <article key={`${item.description}-${index}`} className="rounded-lg border p-4">
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-medium">{item.description || `Line item ${index + 1}`}</h3>
+                    <p className="text-xs text-muted-foreground">
+                      {item.supplier || "Supplier not specified"}
+                      {item.modelPartNumber ? ` · ${item.modelPartNumber}` : ""}
+                    </p>
+                  </div>
+                  <span className="text-xs text-muted-foreground">Qty {item.quantity || "1"}</span>
+                </div>
+                {result ? (
+                  <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-3">
+                    <Summary
+                      label="Cost price"
+                      value={formatMoney(
+                        Number(item.costing?.costPrice || item.costing?.listPrice || 0),
+                        record.currency,
+                      )}
+                    />
+                    <Summary label="Freight" value={formatMoney(result.freight, record.currency)} />
+                    <Summary label="UNBS" value={formatMoney(result.unbsAmount, record.currency)} />
+                    <Summary label="Duty" value={formatMoney(result.dutyAmount, record.currency)} />
+                    <Summary
+                      label="Financing"
+                      value={formatMoney(result.financingAmount, record.currency)}
+                    />
+                    <Summary
+                      label="Landed cost / unit"
+                      value={formatMoney(result.landedCost, record.currency)}
+                    />
+                    <Summary
+                      label={`Markup (${item.costing?.markupRate || "0"}%)`}
+                      value={formatMoney(result.markupAmount, record.currency)}
+                    />
+                    <Summary
+                      label="Unit selling price"
+                      value={formatMoney(result.unitSellingPrice, record.currency)}
+                    />
+                    <Summary
+                      label="Line selling total"
+                      value={formatMoney(
+                        result.unitSellingPrice * (Number(item.quantity) || 0),
+                        record.currency,
+                      )}
+                    />
+                  </dl>
+                ) : (
+                  <p className="text-sm text-destructive">
+                    Costing inputs need correction. Use Edit costing to review this item.
+                  </p>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          No costed line items. Edit the quotation to add costing or enter prices manually.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function RecordDetailPage({
   module,
   record,
   fromProjectId,
   onBack,
   onEdit,
+  onDelete,
   onStatusChange,
   onSaveField,
 }: {
-  module: DemoModule;
-  record: DemoRecord | undefined;
+  module: ErpModule;
+  record: ErpRecord | undefined;
   fromProjectId: string | null;
   onBack: () => void;
-  onEdit: (record: DemoRecord) => void;
-  onStatusChange: (record: DemoRecord, status: string) => DemoRecord | undefined;
-  onSaveField: (values: Partial<DemoRecord>) => void;
+  onEdit: (record: ErpRecord, initialStep?: number) => void;
+  onDelete?: (record: ErpRecord) => void;
+  onStatusChange: (record: ErpRecord, status: string) => ErpRecord | undefined;
+  onSaveField: (values: Partial<ErpRecord>) => void;
 }) {
   const transactionDocument =
     record && TRANSACTION_DOCUMENT_MODULES.has(module.key)
       ? createTransactionDocument(module.key, record, {
-          settings: getDemoRecords("settings"),
-          users: getDemoRecords("users"),
-          customers: getDemoRecords("customers"),
+          settings: getRecords("settings"),
+          users: getRecords("users"),
+          customers: getRecords("customers"),
         })
       : null;
+  const [detailStep, setDetailStep] = useState(0);
+  useEffect(() => setDetailStep(0), [record?.id]);
+
+  const hasLineItems = module.fields.some((field) => field.key === "lineItems");
+  const taxTermKeys = ["taxRate", "vatApplicable", "termsConditions", "useDigitalSignature"];
+  const detailSteps = [
+    "Details",
+    ...(module.key === "quotations" ? ["Costing"] : []),
+    ...(hasLineItems ? ["Line items"] : []),
+    ...(module.fields.some((field) => taxTermKeys.includes(field.key)) ? ["Tax & terms"] : []),
+  ];
+  const costingStep = module.key === "quotations" ? 1 : -1;
+  const lineItemsStep = hasLineItems ? (module.key === "quotations" ? 2 : 1) : -1;
+  const taxTermsStep = detailSteps.length - 1;
+  const visibleFields = module.fields.filter((field) => {
+    if (detailStep === costingStep) return false;
+    if (detailStep === 0) return field.key !== "lineItems" && !taxTermKeys.includes(field.key);
+    if (detailStep === lineItemsStep) return field.key === "lineItems";
+    if (detailStep === taxTermsStep) return taxTermKeys.includes(field.key);
+    return false;
+  });
 
   return (
     <div className="space-y-5">
@@ -975,6 +1185,12 @@ function RecordDetailPage({
             {record && !record.archived && (
               <Button onClick={() => onEdit(record)}>Edit record</Button>
             )}
+            {record && !record.archived && module.key === "quotations" && onDelete && (
+              <Button variant="destructive" onClick={() => onDelete(record)}>
+                <Trash2 />
+                Delete quotation
+              </Button>
+            )}
           </div>
         }
       />
@@ -986,23 +1202,54 @@ function RecordDetailPage({
               : "space-y-5"
           }
         >
-          <DetailList
-            module={module}
-            record={record}
-            onSaveField={onSaveField}
-            items={module.fields.map((field) => ({
-              key: field.key,
-              label: field.label,
-              value: formatRecordField(
-                record,
-                field,
-                transactionDocument,
-                module.key === "quotations",
-              ),
-              editable: !record.archived && field.type !== "signature",
-              field,
-            }))}
-          />
+          <div className="min-w-0 space-y-4">
+            <nav aria-label={`${module.title} detail steps`}>
+              <ol
+                className="grid gap-2"
+                style={{ gridTemplateColumns: `repeat(${detailSteps.length}, minmax(0, 1fr))` }}
+              >
+                {detailSteps.map((step, index) => (
+                  <li key={step}>
+                    <button
+                      type="button"
+                      aria-current={detailStep === index ? "step" : undefined}
+                      className={`w-full rounded-lg border px-3 py-2 text-center text-xs font-medium sm:text-sm ${
+                        detailStep === index
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                      onClick={() => setDetailStep(index)}
+                    >
+                      <span className="mr-1.5 font-semibold">{index + 1}.</span>
+                      {step}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+            {detailStep === costingStep ? (
+              <QuotationCostingSummary record={record} onEdit={() => onEdit(record, costingStep)} />
+            ) : (
+              <DetailList
+                title={detailSteps[detailStep] ?? "Details"}
+                module={module}
+                record={record}
+                onSaveField={onSaveField}
+                items={visibleFields.map((field) => ({
+                  key: field.key,
+                  label: field.label,
+                  value: formatRecordField(
+                    record,
+                    field,
+                    transactionDocument,
+                    module.key === "quotations",
+                  ),
+                  editable: !record.archived && field.type !== "signature",
+                  field,
+                }))}
+              />
+            )}
+          </div>
           {transactionDocument && (
             <aside className="min-w-0 2xl:sticky 2xl:top-20">
               <TransactionDocument model={transactionDocument} />
@@ -1024,23 +1271,26 @@ function ProjectDetailPage({
   onSaveField,
   onOpenLinked,
 }: {
-  module: DemoModule;
-  project: DemoRecord | undefined;
+  module: ErpModule;
+  project: ErpRecord | undefined;
   focusComment: boolean;
   onBack: () => void;
-  onEdit: (project: DemoRecord) => void;
-  onStatusChange: (record: DemoRecord, status: string) => DemoRecord | undefined;
-  onSaveField: (values: Partial<DemoRecord>) => void;
+  onEdit: (project: ErpRecord) => void;
+  onStatusChange: (record: ErpRecord, status: string) => ErpRecord | undefined;
+  onSaveField: (values: Partial<ErpRecord>) => void;
   onOpenLinked: (moduleKey: string, recordId: string) => void;
 }) {
   const [comment, setComment] = useState("");
   const [taggedUser, setTaggedUser] = useState("");
+  const [taggedUserPopoverOpen, setTaggedUserPopoverOpen] = useState(false);
   const [taggedRecordIds, setTaggedRecordIds] = useState<string[]>([]);
   const [recordSearch, setRecordSearch] = useState("");
   const comments = useProjectComments(project?.id ?? "");
-  const users = useDemoRecords("users").filter(
-    (user) => !user.archived && user.status === "Active",
-  );
+  const { data: currentUser } = useCurrentUser();
+  const commentsListRef = useRef<HTMLOListElement>(null);
+  const discussionAsideRef = useRef<HTMLElement>(null);
+  const [discussionHeight, setDiscussionHeight] = useState<number>();
+  const users = useRecords("users").filter((user) => !user.archived && user.status === "Active");
   const linkedGroups = project ? projectLinkedGroups(project) : [];
   const availableTaggedRecords = linkedGroups.flatMap((group) =>
     group.records
@@ -1057,7 +1307,7 @@ function ProjectDetailPage({
       .toLowerCase()
       .includes(recordSearch.trim().toLowerCase()),
   );
-  const projectFields = DEMO_MODULES.find((item) => item.key === "projects")?.fields ?? [];
+  const projectFields = ERP_MODULES.find((item) => item.key === "projects")?.fields ?? [];
   const projectUpdates = project ? readProjectUpdates(project) : [];
   const timeline = project
     ? [
@@ -1086,6 +1336,32 @@ function ProjectDetailPage({
       ].sort((a, b) => b.at.localeCompare(a.at))
     : [];
 
+  useEffect(() => {
+    const commentsList = commentsListRef.current;
+    if (commentsList) commentsList.scrollTop = commentsList.scrollHeight;
+  }, [comments]);
+
+  useLayoutEffect(() => {
+    const updateDiscussionHeight = () => {
+      const aside = discussionAsideRef.current;
+      if (!aside) return;
+      const main = aside.closest("main");
+      const bottomPadding = main ? Number.parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
+      const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+      setDiscussionHeight(
+        Math.max(0, Math.floor(viewportHeight - aside.getBoundingClientRect().top - bottomPadding)),
+      );
+    };
+
+    updateDiscussionHeight();
+    window.addEventListener("resize", updateDiscussionHeight);
+    window.visualViewport?.addEventListener("resize", updateDiscussionHeight);
+    return () => {
+      window.removeEventListener("resize", updateDiscussionHeight);
+      window.visualViewport?.removeEventListener("resize", updateDiscussionHeight);
+    };
+  }, [project?.id, project?.title, project?.status]);
+
   const submitComment = () => {
     if (!project || !comment.trim()) return;
     const recordLinks: ProjectCommentRecordLink[] = availableTaggedRecords
@@ -1096,7 +1372,7 @@ function ProjectDetailPage({
     setTaggedUser("");
     setTaggedRecordIds([]);
     setRecordSearch("");
-    toast.success("Comment added to the project in this browser.");
+    toast.success("Comment saved to SQLite.");
   };
 
   return (
@@ -1111,7 +1387,7 @@ function ProjectDetailPage({
         description={
           project
             ? `${project.reference} · ${project.counterparty || "No customer linked"}`
-            : "This project may have been removed from the local demo data."
+            : "This project may have been removed from the SQLite database."
         }
         meta={
           project ? (
@@ -1124,7 +1400,7 @@ function ProjectDetailPage({
               )}
               {!project.archived && (
                 <RecordStatusControl
-                  module={DEMO_MODULES.find((item) => item.key === "projects")!}
+                  module={ERP_MODULES.find((item) => item.key === "projects")!}
                   record={project}
                   onStatusChange={(status) => onStatusChange(project, status)}
                 />
@@ -1184,7 +1460,7 @@ function ProjectDetailPage({
       />
       {project && (
         <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(24rem,1.05fr)_minmax(0,1fr)]">
-          <div className="min-w-0 space-y-5 xl:col-start-2 xl:row-start-1">
+          <div className="order-2 min-w-0 space-y-5 xl:order-none xl:col-start-2 xl:row-start-1">
             <DetailList
               module={module}
               record={project}
@@ -1266,9 +1542,17 @@ function ProjectDetailPage({
               </div>
             </section>
           </div>
-          <aside className="min-w-0 xl:sticky xl:top-20 xl:col-start-1 xl:row-start-1">
-            <section className="overflow-hidden rounded-xl border bg-card shadow-card">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-5 py-4">
+          <aside
+            ref={discussionAsideRef}
+            className="order-1 min-w-0 xl:order-none xl:sticky xl:top-20 xl:col-start-1 xl:row-start-1"
+          >
+            <section
+              className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card shadow-card"
+              style={{
+                height: discussionHeight ? `${discussionHeight}px` : "calc(100dvh - 18rem)",
+              }}
+            >
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-5 py-4">
                 <div>
                   <h2 className="flex items-center gap-2 text-base font-semibold">
                     <span className="flex size-9 items-center justify-center rounded-lg bg-primary-soft text-primary">
@@ -1287,67 +1571,72 @@ function ProjectDetailPage({
                   <StatusBadge label={project.status} tone="neutral" />
                 </div>
               </div>
-              <div className="space-y-4 p-5">
-                <ol className="max-h-[min(48vh,34rem)] space-y-3 overflow-y-auto pr-1">
+              <div className="flex min-h-0 flex-1 flex-col">
+                <ol
+                  ref={commentsListRef}
+                  aria-label="Project discussion messages"
+                  className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4"
+                >
                   {comments.map((item) => (
-                    <li key={item.id} className="rounded-lg border bg-background p-4">
-                      <div className="flex items-start gap-3">
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground">
-                          {item.actor
-                            .split(/\s+/)
-                            .map((part) => part[0])
-                            .slice(0, 2)
-                            .join("")
-                            .toUpperCase()}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                            <span className="text-sm font-semibold">{item.actor}</span>
-                            <time
-                              className="text-xs text-muted-foreground"
-                              dateTime={item.createdAt}
-                            >
-                              {formatDateTime(item.createdAt)}
-                            </time>
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <span className="text-xs text-muted-foreground">At {item.stage}</span>
-                            {item.taggedUser && (
-                              <span className="inline-flex items-center rounded-full bg-primary-soft px-2 py-0.5 text-xs font-medium text-primary">
-                                To {item.taggedUser}
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed">
-                            {item.body}
-                          </p>
-                          {!!item.linkedRecords?.length && (
-                            <div className="mt-3 border-t pt-2.5">
-                              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                Related records
-                              </p>
-                              <div className="flex flex-wrap gap-2">
-                                {item.linkedRecords.map((record) => (
-                                  <button
-                                    key={`${record.moduleKey}:${record.recordId}`}
-                                    type="button"
-                                    className="inline-flex max-w-full items-center rounded-md border bg-card px-2.5 py-1.5 text-left text-xs transition-colors hover:border-primary/50 hover:bg-primary-soft/50 hover:text-primary"
-                                    onClick={() => onOpenLinked(record.moduleKey, record.recordId)}
-                                  >
-                                    <span className="truncate">
-                                      <span className="font-medium">{record.moduleLabel}</span>
-                                      <span className="text-muted-foreground">
-                                        {" "}
-                                        · {record.reference} · {record.title}
-                                      </span>
-                                    </span>
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
+                    <li
+                      key={item.id}
+                      className={`flex ${item.actor === currentUser?.profile.full_name ? "justify-end" : "justify-start"}`}
+                    >
+                      <article
+                        className={`max-w-[92%] rounded-2xl border px-3.5 py-3 shadow-sm ${
+                          item.actor === currentUser?.profile.full_name
+                            ? "rounded-tr-sm border-primary/20 bg-primary-soft/70"
+                            : "rounded-tl-sm bg-background"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                          <span className="text-xs font-semibold">
+                            {item.actor === currentUser?.profile.full_name ? "You" : item.actor}
+                          </span>
+                          <time
+                            className="text-[11px] text-muted-foreground"
+                            dateTime={item.createdAt}
+                          >
+                            {formatDateTime(item.createdAt)}
+                          </time>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] text-muted-foreground">At {item.stage}</span>
+                          {item.taggedUser && (
+                            <span className="inline-flex items-center rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-primary">
+                              To {item.taggedUser}
+                            </span>
                           )}
                         </div>
-                      </div>
+                        <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">
+                          {item.body}
+                        </p>
+                        {!!item.linkedRecords?.length && (
+                          <div className="mt-3 border-t border-border/70 pt-2.5">
+                            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                              Related records
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {item.linkedRecords.map((record) => (
+                                <button
+                                  key={`${record.moduleKey}:${record.recordId}`}
+                                  type="button"
+                                  className="inline-flex max-w-full items-center rounded-md border bg-card px-2.5 py-1.5 text-left text-xs transition-colors hover:border-primary/50 hover:bg-primary-soft/50 hover:text-primary"
+                                  onClick={() => onOpenLinked(record.moduleKey, record.recordId)}
+                                >
+                                  <span className="truncate">
+                                    <span className="font-medium">{record.moduleLabel}</span>
+                                    <span className="text-muted-foreground">
+                                      {" "}
+                                      · {record.reference} · {record.title}
+                                    </span>
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </article>
                     </li>
                   ))}
                   {!comments.length && (
@@ -1361,53 +1650,107 @@ function ProjectDetailPage({
                   )}
                 </ol>
                 {!project.archived && (
-                  <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
+                  <div className="shrink-0 space-y-4 border-t bg-muted/20 p-4">
                     <div>
                       <h3 className="text-sm font-semibold">Add an update</h3>
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         Mention a teammate or attach related project records.
                       </p>
                     </div>
-                    <Textarea
-                      autoFocus={focusComment}
-                      aria-label="Project comment"
-                      placeholder="Share a project update…"
-                      value={comment}
-                      onChange={(event) => setComment(event.target.value)}
-                      onKeyDown={(event) => {
-                        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                          event.preventDefault();
-                          submitComment();
-                        }
-                      }}
-                    />
-                    <div className="flex w-full flex-row items-end gap-2 sm:gap-3">
-                      <label className="block min-w-0 flex-1 space-y-1.5 text-xs font-semibold">
-                        Tag a teammate
-                        <NativeSelect
-                          aria-label="Tag a user"
-                          value={taggedUser}
-                          onChange={(event) => setTaggedUser(event.target.value)}
-                          className="mt-1 font-normal"
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Textarea
+                        autoFocus={focusComment}
+                        aria-label="Project comment"
+                        placeholder="Share a project update…"
+                        value={comment}
+                        rows={1}
+                        className="min-h-10 min-w-0 flex-1 resize-none py-2.5 text-sm"
+                        onChange={(event) => setComment(event.target.value)}
+                        onKeyDown={(event) => {
+                          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                            event.preventDefault();
+                            submitComment();
+                          }
+                        }}
+                      />
+                      <Popover open={taggedUserPopoverOpen} onOpenChange={setTaggedUserPopoverOpen}>
+                        <PopoverTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            aria-label={
+                              taggedUser ? `Tagged teammate: ${taggedUser}` : "Tag a teammate"
+                            }
+                            title={taggedUser ? `Tagged teammate: ${taggedUser}` : "Tag a teammate"}
+                            className="h-10 max-w-36 shrink-0 px-2 text-xs sm:px-3 sm:text-sm"
+                          >
+                            <UserRound />
+                            <span className="max-w-20 truncate sm:max-w-28">
+                              {taggedUser || (
+                                <>
+                                  <span className="sm:hidden">Tag</span>
+                                  <span className="hidden sm:inline">Tag teammate</span>
+                                </>
+                              )}
+                            </span>
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          side="top"
+                          align="end"
+                          sideOffset={8}
+                          className="w-[min(18rem,calc(100vw-2rem))] p-2"
                         >
-                          <option value="">No teammate tagged</option>
-                          {users.map((user) => (
-                            <option key={user.id} value={user.title}>
-                              {user.title}
-                            </option>
-                          ))}
-                        </NativeSelect>
-                      </label>
+                          <p className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Tag a teammate
+                          </p>
+                          <div className="max-h-56 space-y-1 overflow-y-auto">
+                            <Button
+                              type="button"
+                              variant={taggedUser ? "ghost" : "secondary"}
+                              className="h-9 w-full justify-between px-2 text-sm"
+                              onClick={() => {
+                                setTaggedUser("");
+                                setTaggedUserPopoverOpen(false);
+                              }}
+                            >
+                              No teammate tagged
+                              {!taggedUser && <Check className="size-4" />}
+                            </Button>
+                            {users.map((user) => (
+                              <Button
+                                key={user.id}
+                                type="button"
+                                variant={taggedUser === user.title ? "secondary" : "ghost"}
+                                className="h-9 w-full justify-between px-2 text-sm"
+                                onClick={() => {
+                                  setTaggedUser(user.title);
+                                  setTaggedUserPopoverOpen(false);
+                                }}
+                              >
+                                <span className="truncate">{user.title}</span>
+                                {taggedUser === user.title && <Check className="size-4" />}
+                              </Button>
+                            ))}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
                       {availableTaggedRecords.length > 0 && (
                         <Popover>
                           <PopoverTrigger asChild>
                             <Button
                               type="button"
                               variant="outline"
+                              aria-label={
+                                taggedRecordIds.length
+                                  ? `${taggedRecordIds.length} related records selected`
+                                  : "Related records"
+                              }
                               className="h-10 shrink-0 px-2 text-xs sm:px-3 sm:text-sm"
                             >
                               <Link2 />
-                              Related records
+                              <span className="sm:hidden">Records</span>
+                              <span className="hidden sm:inline">Related records</span>
                               {taggedRecordIds.length > 0 && (
                                 <span className="rounded-full bg-muted px-1.5 text-xs">
                                   {taggedRecordIds.length}
@@ -1549,8 +1892,10 @@ const SETTING_GROUPS = [
   },
 ];
 
-function SettingsDashboard({ records }: { records: DemoRecord[] }) {
+function SettingsDashboard({ records }: { records: ErpRecord[] }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [failedGroups, setFailedGroups] = useState<string[]>([]);
+  const [savingGroup, setSavingGroup] = useState<string | null>(null);
   const persistedDrafts = useRef<Record<string, string>>({});
 
   useEffect(() => {
@@ -1569,7 +1914,7 @@ function SettingsDashboard({ records }: { records: DemoRecord[] }) {
     );
   }, [records]);
 
-  const saveGroup = (groupRecords: DemoRecord[]) => {
+  const saveGroup = async (groupTitle: string, groupRecords: ErpRecord[]) => {
     const invalidFormat = groupRecords.find(
       (record) =>
         record.title.startsWith("Reference format · ") &&
@@ -1581,17 +1926,35 @@ function SettingsDashboard({ records }: { records: DemoRecord[] }) {
       );
       return;
     }
-    const savedValues = Object.fromEntries(
-      groupRecords.map((record) => [record.id, drafts[record.id] ?? record.description]),
-    );
-    groupRecords.forEach((record) => {
-      const value = savedValues[record.id];
-      if (value !== record.description) {
-        saveDemoRecord("settings", { description: value ?? record.description }, record.id);
+    setSavingGroup(groupTitle);
+    try {
+      const savedValues = Object.fromEntries(
+        groupRecords.map((record) => [record.id, drafts[record.id] ?? record.description]),
+      );
+      const changedRecords = groupRecords.filter(
+        (record) => savedValues[record.id] !== record.description,
+      );
+      changedRecords.forEach((record) => {
+        saveRecord("settings", { description: savedValues[record.id] }, record.id);
+      });
+      if (changedRecords.length) {
+        await flushSqliteWrites();
+      } else {
+        await retrySqlitePersistence();
       }
-    });
-    persistedDrafts.current = { ...persistedDrafts.current, ...savedValues };
-    toast.success("Settings saved in this browser.");
+      persistedDrafts.current = { ...persistedDrafts.current, ...savedValues };
+      setFailedGroups((current) => current.filter((title) => title !== groupTitle));
+      toast.success("Settings saved to SQLite.");
+    } catch (error) {
+      setFailedGroups((current) =>
+        current.includes(groupTitle) ? current : [...current, groupTitle],
+      );
+      toast.error("Settings could not be saved to SQLite.", {
+        description: error instanceof Error ? error.message : "The SQLite save failed.",
+      });
+    } finally {
+      setSavingGroup(null);
+    }
   };
 
   return (
@@ -1599,7 +1962,9 @@ function SettingsDashboard({ records }: { records: DemoRecord[] }) {
       {SETTING_GROUPS.map((group) => {
         const groupRecords = records.filter((record) => group.categories.includes(record.category));
         if (!groupRecords.length) return null;
-        const hasChanges = groupRecords.some((record) => drafts[record.id] !== record.description);
+        const hasChanges =
+          failedGroups.includes(group.title) ||
+          groupRecords.some((record) => drafts[record.id] !== record.description);
         return (
           <section key={group.title} className="rounded-xl border bg-card p-5 shadow-card">
             <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
@@ -1610,10 +1975,10 @@ function SettingsDashboard({ records }: { records: DemoRecord[] }) {
               <Button
                 type="button"
                 size="sm"
-                disabled={!hasChanges}
-                onClick={() => saveGroup(groupRecords)}
+                disabled={!hasChanges || savingGroup !== null}
+                onClick={() => void saveGroup(group.title, groupRecords)}
               >
-                Save changes
+                {savingGroup === group.title ? "Saving…" : "Save changes"}
               </Button>
             </div>
             <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
@@ -1649,36 +2014,51 @@ function SettingsDashboard({ records }: { records: DemoRecord[] }) {
 function RecordFormDialog({
   module,
   record,
+  initialStep,
   creating,
   records,
   onOpenChange,
   onSave,
 }: {
-  module: DemoModule;
-  record: DemoRecord | null;
+  module: ErpModule;
+  record: ErpRecord | null;
+  initialStep: number;
   creating: boolean;
-  records: DemoRecord[];
+  records: ErpRecord[];
   onOpenChange: (open: boolean) => void;
-  onSave: (values: Partial<DemoRecord>) => void;
+  onSave: (values: Partial<ErpRecord>) => void | Promise<void>;
 }) {
   const open = creating || Boolean(record);
-  const projects = useDemoRecords("projects").filter((project) => !project.archived);
-  const purchaseOrders = useDemoRecords("lpos").filter((order) => !order.archived);
-  const customers = useDemoRecords("customers").filter((customer) => !customer.archived);
-  const invoiceRecords = useDemoRecords("invoices");
+  const projects = useRecords("projects").filter((project) => !project.archived);
+  const purchaseOrders = useRecords("lpos").filter((order) => !order.archived);
+  const customers = useRecords("customers").filter((customer) => !customer.archived);
+  const invoiceRecords = useRecords("invoices");
   const invoices = useMemo(
     () => invoiceRecords.filter((invoice) => !invoice.archived),
     [invoiceRecords],
   );
-  const sourceQuotations = useDemoRecords("quotations").filter((quotation) => !quotation.archived);
-  const customerOrders = useDemoRecords("customer-orders").filter((order) => !order.archived);
-  const users = useDemoRecords("users").filter(
-    (user) => !user.archived && user.status === "Active",
-  );
-  const settings = useDemoRecords("settings");
-  const [values, setValues] = useState<Partial<DemoRecord>>({});
+  const sourceQuotations = useRecords("quotations").filter((quotation) => !quotation.archived);
+  const users = useRecords("users").filter((user) => !user.archived && user.status === "Active");
+  const settings = useRecords("settings");
+  const [values, setValues] = useState<Partial<ErpRecord>>({});
   const [formError, setFormError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [formStep, setFormStep] = useState(0);
   const initializedFormKey = useRef<string | null>(null);
+  const documentWizard = TRANSACTION_DOCUMENT_MODULES.has(module.key);
+  const quotationWizard = module.key === "quotations";
+  const hasDocumentLineItems = module.fields.some((field) => field.key === "lineItems");
+  const hasTaxTermsStep = module.fields.some((field) =>
+    ["taxRate", "vatApplicable", "termsConditions", "useDigitalSignature"].includes(field.key),
+  );
+  const documentSteps = [
+    "Details",
+    ...(quotationWizard ? ["Costing"] : []),
+    ...(hasDocumentLineItems ? ["Line items"] : []),
+    ...(hasTaxTermsStep ? ["Tax & terms"] : []),
+  ];
+  const costingStep = quotationWizard ? 1 : -1;
+  const lineItemsStep = hasDocumentLineItems ? (quotationWizard ? 2 : 1) : -1;
   const customerProjectModules = new Set([
     "projects",
     "quotations",
@@ -1692,7 +2072,6 @@ function RecordFormDialog({
     "refunds",
   ]);
   const selectedProject = String(values.project ?? "");
-  const selectedPurchaseOrder = String(values["lpo"] ?? "");
   const selectedCustomer = String(values.counterparty ?? "");
   const selectedInvoice = String(values["invoiceAllocation"] ?? "");
   const availableProjects = projects.filter(
@@ -1717,23 +2096,6 @@ function RecordFormDialog({
     ]),
     ...(selectedProject && !availableProjects.some((project) => project.title === selectedProject)
       ? [[selectedProject, `${selectedProject} · inactive / archived`]]
-      : []),
-  ]);
-  const purchaseOrderOptions = [
-    ...purchaseOrders.map((order) => order.reference),
-    ...(selectedPurchaseOrder &&
-    !purchaseOrders.some((order) => order.reference === selectedPurchaseOrder)
-      ? [selectedPurchaseOrder]
-      : []),
-  ];
-  const purchaseOrderOptionLabels = Object.fromEntries([
-    ...purchaseOrders.map((order) => [
-      order.reference,
-      `${order.reference} · ${order["orderType"] || "LPO"} · ${order.title}`,
-    ]),
-    ...(selectedPurchaseOrder &&
-    !purchaseOrders.some((order) => order.reference === selectedPurchaseOrder)
-      ? [[selectedPurchaseOrder, `${selectedPurchaseOrder} · unavailable`]]
       : []),
   ]);
   const relatedInvoices = invoices;
@@ -1771,20 +2133,6 @@ function RecordFormDialog({
       ? [[String(values["quotation"]), `${values["quotation"]} · unavailable`]]
       : []),
   ]);
-  const customerOrderOptions = [
-    ...customerOrders.map((order) => order.reference),
-    ...(values["customerOrder"] &&
-    !customerOrders.some((order) => order.reference === values["customerOrder"])
-      ? [String(values["customerOrder"])]
-      : []),
-  ];
-  const customerOrderOptionLabels = Object.fromEntries([
-    ...customerOrders.map((order) => [order.reference, `${order.reference} · ${order.title}`]),
-    ...(values["customerOrder"] &&
-    !customerOrders.some((order) => order.reference === values["customerOrder"])
-      ? [[String(values["customerOrder"]), `${values["customerOrder"]} · unavailable`]]
-      : []),
-  ]);
   const responsibleUsers = [
     ...users.map((user) => user.title),
     ...(["projects", "quotations", "invoices", "payment-vouchers", "deliveries", "lpos"].includes(
@@ -1808,13 +2156,15 @@ function RecordFormDialog({
   useEffect(() => {
     if (!open) {
       initializedFormKey.current = null;
+      setFormStep(0);
       return;
     }
     const formKey = `${module.key}:${record?.id ?? "new"}`;
     if (initializedFormKey.current === formKey) return;
     initializedFormKey.current = formKey;
+    setFormStep(Math.min(initialStep, documentSteps.length - 1));
 
-    let initial: Partial<DemoRecord> = record
+    let initial: Partial<ErpRecord> = record
       ? {
           ...record,
           ...(module.key === "projects" && [record.title, record.reference].includes(record.project)
@@ -1827,15 +2177,16 @@ function RecordFormDialog({
       : {
           reference: generateNextReference(module, records, settings),
           date: todayEAT(),
-          currency: "UGX",
-          taxRate: 0,
+          currency: getDefaultCurrency(settings),
+          taxRate: module.key === "quotations" ? getDefaultQuotationVatRate(settings) : 0,
+          ...(module.key === "quotations" ? { vatApplicable: "Applicable" } : {}),
           status:
             module.key === "receipts"
               ? ""
               : module.key === "users"
                 ? "Invitation pending"
                 : (module.statuses[0] ?? "Draft"),
-          owner: "Miriam Atim",
+          owner: "",
         };
     if (SETTINGS_RATE_MODULES.has(module.key)) {
       initial = {
@@ -1846,7 +2197,7 @@ function RecordFormDialog({
     if (module.key === "lpos") {
       initial = { ...initial, orderType: record?.["orderType"] || "LPO" };
     }
-    if (["invoices", "deliveries"].includes(module.key) && initial.project) {
+    if (["invoices", "deliveries", "quotations"].includes(module.key) && initial.project) {
       const project = projects.find((item) => item.title === initial.project);
       if (project?.["procurementReference"] && !initial["procurementReference"]) {
         initial = {
@@ -1941,10 +2292,112 @@ function RecordFormDialog({
     }
     setValues(initial);
     setFormError("");
-  }, [open, record, module, records, customers, settings, invoices, projects]);
+  }, [
+    open,
+    record,
+    module,
+    records,
+    customers,
+    settings,
+    invoices,
+    projects,
+    initialStep,
+    documentSteps.length,
+  ]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  function advanceDocumentStep() {
+    setFormError("");
+    const stepFields = module.fields.filter((field) => {
+      if (formStep === 0) {
+        return ![
+          "lineItems",
+          "taxRate",
+          "vatApplicable",
+          "termsConditions",
+          "useDigitalSignature",
+        ].includes(field.key);
+      }
+      if (formStep === costingStep || formStep === lineItemsStep) return field.key === "lineItems";
+      return ["taxRate", "vatApplicable", "termsConditions", "useDigitalSignature"].includes(
+        field.key,
+      );
+    });
+    const missing = stepFields.filter(
+      (field) =>
+        field.required &&
+        !(formStep === costingStep && quotationWizard && field.key === "lineItems") &&
+        !String(values[field.key] ?? "").trim(),
+    );
+    if (missing.length) {
+      setFormError(
+        `Complete the required fields: ${missing.map((field) => field.label).join(", ")}.`,
+      );
+      return;
+    }
+    if (
+      formStep === 0 &&
+      CUSTOMER_DOCUMENT_MODULES.has(module.key) &&
+      stepFields.some((field) => field.key === "recipientEmail") &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values["recipientEmail"] ?? "").trim())
+    ) {
+      setFormError("Enter a valid customer email address.");
+      return;
+    }
+    if (formStep === 0 && SETTINGS_RATE_MODULES.has(module.key)) {
+      const currency = String(values.currency || "UGX");
+      if (getExchangeRateToUGX(currency, settings) === undefined) {
+        setFormError(
+          `Configure the ${currency} exchange rate in System Settings before continuing.`,
+        );
+        return;
+      }
+    }
+    if (quotationWizard && formStep === costingStep) {
+      const invalidCostedItems = readEditableLineItems(String(values["lineItems"] ?? "")).filter(
+        (item) => item.costing?.enabled && !quotationCostingResult(item.costing),
+      );
+      if (invalidCostedItems.length) {
+        setFormError(
+          "Complete each enabled costing row with a valid list or cost price and non-negative rates, or turn costing off for that row.",
+        );
+        return;
+      }
+    }
+    if (formStep === lineItemsStep) {
+      const items = readEditableLineItems(String(values["lineItems"] ?? ""));
+      const enteredItems = items.filter(
+        (item) =>
+          item.type !== "heading" &&
+          (item.description.trim() || item.quantity !== "1" || item.unitPrice !== ""),
+      );
+      if (
+        !enteredItems.length ||
+        enteredItems.some(
+          (item) =>
+            !item.description.trim() ||
+            !item.quantity ||
+            Number(item.quantity) <= 0 ||
+            !item.unitPrice ||
+            Number(item.unitPrice) < 0 ||
+            !Number.isFinite(Number(item.unitPrice)),
+        )
+      ) {
+        setFormError(
+          "Add at least one complete line item. Each item needs a description, quantity, and unit price.",
+        );
+        return;
+      }
+    }
+    setFormStep((step) => Math.min(step + 1, documentSteps.length - 1));
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSaving) return;
+    if (documentWizard && formStep < documentSteps.length - 1) {
+      advanceDocumentStep();
+      return;
+    }
     if (
       module.key === "settings" &&
       String(values.title ?? "").startsWith("Reference format · ") &&
@@ -1984,12 +2437,32 @@ function RecordFormDialog({
       );
       return;
     }
-    if (module.fields.some((field) => field.key === "lineItems")) {
-      const items = readEditableLineItems(String(values["lineItems"] ?? ""));
+    const hasLineItems = module.fields.some((field) => field.key === "lineItems");
+    const editableLineItems = hasLineItems
+      ? readEditableLineItems(String(values["lineItems"] ?? ""))
+      : [];
+    const items =
+      module.key === "quotations"
+        ? editableLineItems.map((item) => {
+            const result = quotationCostingResult(item.costing);
+            return result ? { ...item, unitPrice: String(result.unitSellingPrice) } : item;
+          })
+        : editableLineItems;
+    if (hasLineItems) {
       const completeItems = items.filter((item) => item.type !== "heading");
       const enteredItems = completeItems.filter(
         (item) => item.description.trim() || item.quantity !== "1" || item.unitPrice !== "",
       );
+      const invalidCostedItems =
+        module.key === "quotations"
+          ? items.filter((item) => item.costing?.enabled && !quotationCostingResult(item.costing))
+          : [];
+      if (invalidCostedItems.length) {
+        setFormError(
+          "Each costed quotation item needs a valid list or cost price and non-negative costing inputs.",
+        );
+        return;
+      }
       if (
         !enteredItems.length ||
         enteredItems.some(
@@ -2053,10 +2526,10 @@ function RecordFormDialog({
       const linkedNames = [record?.title, String(values.title ?? "")].filter(
         (name): name is string => Boolean(name),
       );
-      const openDeliveries = getDemoRecords("deliveries").filter(
+      const openDeliveries = getRecords("deliveries").filter(
         (delivery) => linkedNames.includes(delivery.project) && delivery.status !== "Delivered",
       );
-      const hasHandoverEvidence = getDemoRecords("documents").some(
+      const hasHandoverEvidence = getRecords("documents").some(
         (document) =>
           linkedNames.some((name) => document.counterparty.includes(name)) &&
           /handover/i.test(`${document.title} ${document.category}`),
@@ -2079,7 +2552,7 @@ function RecordFormDialog({
     ) {
       const linkedNames = [record?.title, String(values.title ?? "")].filter(Boolean);
       const dependencies = ["invoices", "supplier-invoices", "lpos", "deliveries"]
-        .flatMap((key) => getDemoRecords(key))
+        .flatMap((key) => getRecords(key))
         .filter(
           (linked) =>
             linkedNames.includes(linked.project) &&
@@ -2123,28 +2596,27 @@ function RecordFormDialog({
         return;
       }
     }
-    const hasLineItems = module.fields.some((field) => field.key === "lineItems");
     const total =
       hasLineItems && module.key !== "invoices"
-        ? lineItemsTotal(
-            readEditableLineItems(String(values["lineItems"] ?? "")),
-            Number(values["taxRate"] || 0),
-          )
+        ? lineItemsTotal(items, Number(values["taxRate"] || 0))
         : Number(values.amount || 0);
-    onSave({
+    const savedValues: Partial<ErpRecord> = {
       ...values,
       ...(module.key === "lpos" && values["orderType"] === "PO" ? { dueDate: "" } : {}),
-      ...(module.key === "invoices" ? { quotation: "" } : {}),
+      ...(module.key === "invoices" ? { quotation: "", customerOrder: "" } : {}),
       ...(module.key === "receipts" ? { status: "" } : {}),
       ...(hasLineItems ? { amount: total } : {}),
       ...(hasLineItems
         ? {
             lineItems: JSON.stringify(
-              readEditableLineItems(String(values["lineItems"] ?? "")).map((item) => ({
+              items.map((item) => ({
                 type: item.type === "heading" ? "heading" : "item",
+                ...(item.modelPartNumber ? { modelPartNumber: item.modelPartNumber } : {}),
+                ...(item.supplier ? { supplier: item.supplier } : {}),
                 description: item.description,
                 quantity: item.quantity,
                 unitPrice: item.unitPrice,
+                ...(item.costing ? { costing: item.costing } : {}),
               })),
             ),
           }
@@ -2168,24 +2640,63 @@ function RecordFormDialog({
             ),
           }
         : {}),
-    });
+    };
+    setFormError("");
+    setIsSaving(true);
+    try {
+      await onSave(savedValues);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The SQLite save failed.";
+      setFormError(`Could not save this record to SQLite. ${message}`);
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        className={`max-h-[90vh] overflow-y-auto ${documentWizard ? "sm:max-w-5xl" : "sm:max-w-2xl"}`}
+      >
         <DialogHeader>
           <DialogTitle>
-            {record
-              ? "Edit record"
-              : module.key === "lpos"
-                ? "New LPO / PO"
-                : `New ${module.title.toLowerCase().replace(/s$/, "")}`}
+            {quotationWizard
+              ? record
+                ? "Edit quotation"
+                : "New quotation"
+              : record
+                ? "Edit record"
+                : module.key === "lpos"
+                  ? "New LPO / PO"
+                  : `New ${module.title.toLowerCase().replace(/s$/, "")}`}
           </DialogTitle>
-          <DialogDescription>
-            Changes are saved to this browser only. No backend request is made.
-          </DialogDescription>
+          <DialogDescription>Changes are saved to the local SQLite database.</DialogDescription>
         </DialogHeader>
+        {documentWizard && (
+          <nav aria-label={`${module.title} form steps`}>
+            <ol
+              className="grid gap-2"
+              style={{ gridTemplateColumns: `repeat(${documentSteps.length}, minmax(0, 1fr))` }}
+            >
+              {documentSteps.map((step, index) => (
+                <li
+                  key={step}
+                  aria-current={formStep === index ? "step" : undefined}
+                  className={`rounded-lg border px-3 py-2 text-center text-xs font-medium sm:text-sm ${
+                    formStep === index
+                      ? "border-primary bg-primary/10 text-primary"
+                      : formStep > index
+                        ? "border-primary/40 text-foreground"
+                        : "text-muted-foreground"
+                  }`}
+                >
+                  <span className="mr-1.5 font-semibold">{index + 1}.</span>
+                  {step}
+                </li>
+              ))}
+            </ol>
+          </nav>
+        )}
         <form onSubmit={submit} className="space-y-4" noValidate>
           {formError && (
             <p
@@ -2198,8 +2709,30 @@ function RecordFormDialog({
           )}
           <div className="grid gap-4 sm:grid-cols-2">
             {module.fields
-              .filter(
-                (field) =>
+              .filter((field) => {
+                if (documentWizard) {
+                  const visible =
+                    formStep === 0
+                      ? ![
+                          "lineItems",
+                          "taxRate",
+                          "vatApplicable",
+                          "termsConditions",
+                          "useDigitalSignature",
+                        ].includes(field.key)
+                      : formStep === costingStep && quotationWizard
+                        ? field.key === "lineItems"
+                        : formStep === lineItemsStep
+                          ? field.key === "lineItems"
+                          : [
+                              "taxRate",
+                              "vatApplicable",
+                              "termsConditions",
+                              "useDigitalSignature",
+                            ].includes(field.key);
+                  if (!visible) return false;
+                }
+                return (
                   (creating || field.key !== "status") &&
                   !(
                     module.key === "lpos" &&
@@ -2210,8 +2743,9 @@ function RecordFormDialog({
                     module.key === "receipts" &&
                     creating &&
                     ["amount", "status", "dueDate"].includes(field.key)
-                  ),
-              )
+                  )
+                );
+              })
               .map((field) =>
                 field.type === "projectUpdates" ? (
                   <ProjectUpdatesField
@@ -2231,12 +2765,25 @@ function RecordFormDialog({
                       setValues((previous) => ({ ...previous, termsConditions: terms }))
                     }
                   />
+                ) : field.key === "lineItems" && quotationWizard && formStep === costingStep ? (
+                  <QuotationCostingField
+                    key={field.key}
+                    value={String(values["lineItems"] ?? "")}
+                    currency={String(values.currency ?? "UGX")}
+                    taxRate={Number(values["taxRate"] || 0)}
+                    onChange={(lineItems, total) =>
+                      setValues((previous) => ({ ...previous, lineItems, amount: total }))
+                    }
+                  />
                 ) : field.key === "lineItems" ? (
                   <LineItemsField
                     key={field.key}
                     value={String(values["lineItems"] ?? "")}
                     currency={String(values.currency ?? "UGX")}
                     taxRate={Number(values["taxRate"] || 0)}
+                    isQuotation={module.key === "quotations"}
+                    showCosting={false}
+                    allowPriceOverride={quotationWizard && formStep === lineItemsStep}
                     onChange={(lineItems, total) =>
                       setValues((previous) => ({
                         ...previous,
@@ -2264,7 +2811,9 @@ function RecordFormDialog({
                     key={field.key}
                     field={
                       field.key === "counterparty" && CUSTOMER_DOCUMENT_MODULES.has(module.key)
-                        ? { ...field, type: "select", label: "Customer" }
+                        ? module.key === "quotations"
+                          ? { ...field, type: "text", label: "Customer" }
+                          : { ...field, type: "select", label: "Customer" }
                         : field.key === "project"
                           ? {
                               ...field,
@@ -2273,7 +2822,9 @@ function RecordFormDialog({
                             }
                           : field
                     }
+                    moduleKey={module.key}
                     value={values[field.key]}
+                    purchaseOrders={toPurchaseOrderOptions(purchaseOrders)}
                     options={
                       field.key === "status"
                         ? module.statuses
@@ -2283,23 +2834,18 @@ function RecordFormDialog({
                             ? projectOptions
                             : module.key === "projects" && field.key === "quotation"
                               ? quotationOptions
-                              : module.key === "invoices" && field.key === "customerOrder"
-                                ? customerOrderOptions
-                                : ["invoices", "deliveries"].includes(module.key) &&
-                                    field.key === "lpo"
-                                  ? purchaseOrderOptions
-                                  : module.key === "receipts" && field.key === "invoiceAllocation"
-                                    ? invoiceOptions
-                                    : [
-                                          "projects",
-                                          "quotations",
-                                          "invoices",
-                                          "payment-vouchers",
-                                          "deliveries",
-                                          "lpos",
-                                        ].includes(module.key) && field.key === "owner"
-                                      ? responsibleUsers
-                                      : field.options
+                              : module.key === "receipts" && field.key === "invoiceAllocation"
+                                ? invoiceOptions
+                                : [
+                                      "projects",
+                                      "quotations",
+                                      "invoices",
+                                      "payment-vouchers",
+                                      "deliveries",
+                                      "lpos",
+                                    ].includes(module.key) && field.key === "owner"
+                                  ? responsibleUsers
+                                  : field.options
                     }
                     optionLabels={
                       field.key === "counterparty" && CUSTOMER_DOCUMENT_MODULES.has(module.key)
@@ -2310,23 +2856,18 @@ function RecordFormDialog({
                           ? projectOptionLabels
                           : module.key === "projects" && field.key === "quotation"
                             ? quotationOptionLabels
-                            : module.key === "invoices" && field.key === "customerOrder"
-                              ? customerOrderOptionLabels
-                              : ["invoices", "deliveries"].includes(module.key) &&
-                                  field.key === "lpo"
-                                ? purchaseOrderOptionLabels
-                                : module.key === "receipts" && field.key === "invoiceAllocation"
-                                  ? invoiceOptionLabels
-                                  : [
-                                        "projects",
-                                        "quotations",
-                                        "invoices",
-                                        "payment-vouchers",
-                                        "deliveries",
-                                        "lpos",
-                                      ].includes(module.key) && field.key === "owner"
-                                    ? responsibleUserOptionLabels
-                                    : undefined
+                            : module.key === "receipts" && field.key === "invoiceAllocation"
+                              ? invoiceOptionLabels
+                              : [
+                                    "projects",
+                                    "quotations",
+                                    "invoices",
+                                    "payment-vouchers",
+                                    "deliveries",
+                                    "lpos",
+                                  ].includes(module.key) && field.key === "owner"
+                                ? responsibleUserOptionLabels
+                                : undefined
                     }
                     disabled={field.key === "reference" && creating}
                     onError={setFormError}
@@ -2340,7 +2881,7 @@ function RecordFormDialog({
                           );
                           return {
                             ...previous,
-                            taxRate: value,
+                            taxRate: Number(value || 0),
                             ...(module.key === "invoices" ? {} : { amount: total }),
                             ...(module.key === "invoices"
                               ? { outstandingBalance: total - Number(previous.amount || 0) }
@@ -2356,10 +2897,23 @@ function RecordFormDialog({
                               : {}),
                           };
                         }
+                        if (module.key === "quotations" && field.key === "vatApplicable") {
+                          const taxRate = value === "Applicable" ? 18 : 0;
+                          const total = lineItemsTotal(
+                            readEditableLineItems(String(previous["lineItems"] ?? "")),
+                            taxRate,
+                          );
+                          return {
+                            ...previous,
+                            vatApplicable: String(value),
+                            taxRate,
+                            amount: total,
+                          };
+                        }
                         if (field.key === "currency" && SETTINGS_RATE_MODULES.has(module.key)) {
                           return {
                             ...previous,
-                            currency: value,
+                            currency: String(value),
                             exchangeRate: getExchangeRateToUGX(String(value), settings) ?? "",
                           };
                         }
@@ -2370,8 +2924,9 @@ function RecordFormDialog({
                           );
                           return {
                             ...previous,
-                            project: value,
-                            ...(selected && ["invoices", "deliveries"].includes(module.key)
+                            project: String(value),
+                            ...(selected &&
+                            ["invoices", "deliveries", "quotations"].includes(module.key)
                               ? {
                                   procurementReference: String(
                                     selected["procurementReference"] || "",
@@ -2396,8 +2951,8 @@ function RecordFormDialog({
                           const customer = customers.find((item) => item.title === value);
                           return {
                             ...previous,
-                            counterparty: value,
-                            ...customerRecipientValues(customer),
+                            counterparty: String(value),
+                            ...(customer ? customerRecipientValues(customer) : {}),
                             ...(module.key === "receipts"
                               ? { invoiceAllocation: "", outstandingBalance: "" }
                               : {}),
@@ -2406,7 +2961,7 @@ function RecordFormDialog({
                         if (module.key === "receipts" && field.key === "counterparty") {
                           return {
                             ...previous,
-                            counterparty: value,
+                            counterparty: String(value),
                             invoiceAllocation: "",
                             outstandingBalance: "",
                           };
@@ -2415,7 +2970,7 @@ function RecordFormDialog({
                           const invoice = invoices.find((item) => item.reference === value);
                           return {
                             ...previous,
-                            invoiceAllocation: value,
+                            invoiceAllocation: String(value),
                             ...(invoice
                               ? {
                                   project: invoice.project,
@@ -2446,7 +3001,7 @@ function RecordFormDialog({
                           const quotation = sourceQuotations.find(
                             (candidate) => candidate.reference === value,
                           );
-                          if (!quotation) return { ...previous, quotation: value };
+                          if (!quotation) return { ...previous, quotation: String(value) };
                           const lineItems = String(quotation["lineItems"] ?? "").trim();
                           const quotedTotal = lineItems
                             ? lineItemsTotal(
@@ -2456,7 +3011,7 @@ function RecordFormDialog({
                             : Number(quotation.amount || 0);
                           return {
                             ...previous,
-                            quotation: value,
+                            quotation: String(value),
                             counterparty: quotation.counterparty,
                             ...customerRecipientValues(
                               customers.find(
@@ -2470,7 +3025,7 @@ function RecordFormDialog({
                         if (module.key === "invoices" && field.key === "amount") {
                           return {
                             ...previous,
-                            amount: value,
+                            amount: Number(value || 0),
                             outstandingBalance:
                               lineItemsTotal(
                                 readEditableLineItems(String(previous["lineItems"] ?? "")),
@@ -2486,10 +3041,47 @@ function RecordFormDialog({
               )}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={isSaving}
+            >
               Cancel
             </Button>
-            <Button type="submit">{record ? "Save changes" : "Create record"}</Button>
+            {documentWizard ? (
+              <>
+                {formStep > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setFormError("");
+                      setFormStep((step) => Math.max(step - 1, 0));
+                    }}
+                  >
+                    Back
+                  </Button>
+                )}
+                {formStep < documentSteps.length - 1 ? (
+                  <Button type="button" onClick={advanceDocumentStep}>
+                    Next: {documentSteps[formStep + 1]}
+                  </Button>
+                ) : (
+                  <Button type="submit" disabled={isSaving}>
+                    {isSaving
+                      ? "Saving…"
+                      : record
+                        ? "Save changes"
+                        : `Create ${module.title.toLowerCase().replace(/s$/, "")}`}
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Button type="submit" disabled={isSaving}>
+                {isSaving ? "Saving…" : record ? "Save changes" : "Create record"}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>
@@ -2497,7 +3089,7 @@ function RecordFormDialog({
   );
 }
 
-function readProjectUpdates(project: Partial<DemoRecord>): ProjectUpdate[] {
+function readProjectUpdates(project: Partial<ErpRecord>): ProjectUpdate[] {
   const value = project["scopeProgress"];
   if (typeof value === "string" && value.trim()) {
     try {
@@ -2636,13 +3228,86 @@ function ProjectUpdatesField({
   );
 }
 
+type EditableCosting = {
+  enabled: boolean;
+  listPrice: string;
+  costPrice: string;
+  freight: string;
+  unbsRate: string;
+  dutyRate: string;
+  financingRate: string;
+  markupRate: string;
+};
+
 type EditableLineItem = {
   type?: "item" | "heading";
   modelPartNumber?: string;
+  supplier?: string;
   description: string;
   quantity: string;
   unitPrice: string;
+  costing?: EditableCosting;
 };
+
+function newEditableCosting(): EditableCosting {
+  return {
+    enabled: true,
+    listPrice: "",
+    costPrice: "",
+    freight: String(DEFAULT_QUOTATION_COSTING.freight),
+    unbsRate: String(DEFAULT_QUOTATION_COSTING.unbsRate),
+    dutyRate: String(DEFAULT_QUOTATION_COSTING.dutyRate),
+    financingRate: String(DEFAULT_QUOTATION_COSTING.financingRate),
+    markupRate: String(DEFAULT_QUOTATION_COSTING.markupRate),
+  };
+}
+
+const quotationCostingFields = [
+  { key: "listPrice", label: "List price (fallback cost basis)" },
+  { key: "costPrice", label: "Cost price (base)" },
+  { key: "freight", label: "Freight per unit" },
+  { key: "unbsRate", label: "UNBS (%)" },
+  { key: "dutyRate", label: "Duty (%)" },
+  { key: "financingRate", label: "Financing (%)" },
+  { key: "markupRate", label: "Markup (%)" },
+] as const;
+
+function readEditableCosting(value: unknown): EditableCosting | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const costing = value as Record<string, unknown>;
+  return {
+    enabled: costing["enabled"] === true,
+    listPrice: String(costing["listPrice"] ?? ""),
+    costPrice: String(costing["costPrice"] ?? ""),
+    freight: String(costing["freight"] ?? DEFAULT_QUOTATION_COSTING.freight),
+    unbsRate: String(costing["unbsRate"] ?? DEFAULT_QUOTATION_COSTING.unbsRate),
+    dutyRate: String(costing["dutyRate"] ?? DEFAULT_QUOTATION_COSTING.dutyRate),
+    financingRate: String(costing["financingRate"] ?? DEFAULT_QUOTATION_COSTING.financingRate),
+    markupRate: String(costing["markupRate"] ?? DEFAULT_QUOTATION_COSTING.markupRate),
+  };
+}
+
+function quotationCostingResult(costing?: EditableCosting): QuotationCostingResult | undefined {
+  if (!costing?.enabled || (!costing.costPrice.trim() && !costing.listPrice.trim())) {
+    return undefined;
+  }
+  const listPrice = costing.listPrice.trim() ? Number(costing.listPrice) : undefined;
+  const inputs = {
+    costPrice: costing.costPrice.trim() ? Number(costing.costPrice) : Number(listPrice),
+    freight: costing.freight.trim() ? Number(costing.freight) : 0,
+    unbsRate: costing.unbsRate.trim() ? Number(costing.unbsRate) : 0,
+    dutyRate: costing.dutyRate.trim() ? Number(costing.dutyRate) : 0,
+    financingRate: costing.financingRate.trim() ? Number(costing.financingRate) : 0,
+    markupRate: costing.markupRate.trim() ? Number(costing.markupRate) : 0,
+  };
+  if (
+    (listPrice !== undefined && (!Number.isFinite(listPrice) || listPrice < 0)) ||
+    Object.values(inputs).some((amount) => !Number.isFinite(amount) || amount < 0)
+  ) {
+    return undefined;
+  }
+  return calculateQuotationCosting(inputs);
+}
 
 function readEditableLineItems(value: string): EditableLineItem[] {
   if (!value.trim()) return [{ description: "", quantity: "1", unitPrice: "" }];
@@ -2652,15 +3317,18 @@ function readEditableLineItems(value: string): EditableLineItem[] {
       const rows = parsed.flatMap((entry): EditableLineItem[] => {
         if (!entry || typeof entry !== "object") return [];
         const line = entry as Record<string, unknown>;
+        const costing = readEditableCosting(line["costing"]);
         return [
           {
             type: line["type"] === "heading" ? "heading" : "item",
             modelPartNumber: String(
               line["modelPartNumber"] ?? line["model"] ?? line["partNumber"] ?? "",
             ),
+            supplier: String(line["supplier"] ?? ""),
             description: String(line["description"] ?? ""),
             quantity: String(line["quantity"] ?? "1"),
             unitPrice: String(line["unitPrice"] ?? ""),
+            ...(costing ? { costing } : {}),
           },
         ];
       });
@@ -2727,7 +3395,7 @@ function inferLegacyDocumentTaxRate(value: string) {
 function receiptOutstandingBalance(
   invoiceReference: string,
   receiptTotal: number,
-  invoices: DemoRecord[],
+  invoices: ErpRecord[],
 ): number | "" {
   const invoice = invoices.find((item) => item.reference === invoiceReference);
   if (!invoice) return "";
@@ -2832,7 +3500,7 @@ function TermsConditionsField({
   );
 }
 
-function LineItemsField({
+function QuotationCostingField({
   value,
   currency,
   taxRate,
@@ -2843,10 +3511,253 @@ function LineItemsField({
   taxRate: number;
   onChange: (value: string, total: number) => void;
 }) {
+  const rows = value.trim() ? readEditableLineItems(value) : [];
+  const costingResults = rows.map((row) => quotationCostingResult(row.costing));
+  const updateRows = (next: EditableLineItem[]) => {
+    const updated = next.map((row) => {
+      if (!row.costing?.enabled) return row;
+      const result = quotationCostingResult(row.costing);
+      return result ? { ...row, unitPrice: String(result.unitSellingPrice) } : row;
+    });
+    onChange(JSON.stringify(updated), lineItemsTotal(updated, taxRate));
+  };
+  const updateRow = (index: number, update: (row: EditableLineItem) => EditableLineItem) =>
+    updateRows(rows.map((row, rowIndex) => (rowIndex === index ? update(row) : row)));
+
+  return (
+    <section className="space-y-4 sm:col-span-2" aria-label="Quotation costing calculator">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">Costing calculator</h3>
+          <p className="text-xs text-muted-foreground">
+            Optional. Calculated prices will prefill Step 3; you can also skip costing and enter
+            prices manually there.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            updateRows([
+              ...rows,
+              {
+                description: "",
+                quantity: "1",
+                unitPrice: "",
+                supplier: "",
+                modelPartNumber: "",
+                costing: newEditableCosting(),
+              },
+            ])
+          }
+        >
+          <Plus /> Add costed item
+        </Button>
+      </div>
+      {!rows.some((row) => row.type !== "heading") && (
+        <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+          No costed items yet. Add one here or continue to enter manual line items in Step 3.
+        </div>
+      )}
+      <div className="space-y-3">
+        {rows.map((row, index) =>
+          row.type === "heading" ? null : (
+            <section key={index} className="space-y-3 rounded-lg border bg-muted/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Cost item {String(index + 1).padStart(2, "0")}
+                </span>
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <Switch
+                      checked={Boolean(row.costing?.enabled)}
+                      onCheckedChange={(enabled) =>
+                        updateRow(index, (item) => ({
+                          ...item,
+                          costing: item.costing
+                            ? { ...item.costing, enabled }
+                            : newEditableCosting(),
+                        }))
+                      }
+                      aria-label={`Use costing for item ${index + 1}`}
+                    />
+                    Use costing
+                  </label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove cost item ${index + 1}`}
+                    onClick={() => updateRows(rows.filter((_, rowIndex) => rowIndex !== index))}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(7rem,0.6fr)]">
+                <label className="space-y-1.5 text-sm font-medium">
+                  Description
+                  <Input
+                    value={row.description}
+                    placeholder="Describe the goods or service"
+                    onChange={(event) =>
+                      updateRow(index, (item) => ({ ...item, description: event.target.value }))
+                    }
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Supplier
+                  <Input
+                    value={row.supplier ?? ""}
+                    placeholder="Supplier name"
+                    onChange={(event) =>
+                      updateRow(index, (item) => ({ ...item, supplier: event.target.value }))
+                    }
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Part number
+                  <Input
+                    value={row.modelPartNumber ?? ""}
+                    placeholder="Model / part no."
+                    onChange={(event) =>
+                      updateRow(index, (item) => ({
+                        ...item,
+                        modelPartNumber: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Quantity
+                  <Input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={row.quantity}
+                    onChange={(event) =>
+                      updateRow(index, (item) => ({ ...item, quantity: event.target.value }))
+                    }
+                  />
+                </label>
+              </div>
+              {row.costing?.enabled ? (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    Percentages are applied sequentially after freight. Cost price is the
+                    calculation base; list price is used when cost price is blank.
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {quotationCostingFields.map((field) => (
+                      <label key={field.key} className="space-y-1.5 text-sm font-medium">
+                        {field.label}
+                        <Input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={row.costing?.[field.key] ?? ""}
+                          required={field.key === "costPrice" && !row.costing?.listPrice.trim()}
+                          onChange={(event) =>
+                            updateRow(index, (item) => ({
+                              ...item,
+                              costing: item.costing
+                                ? { ...item.costing, [field.key]: event.target.value }
+                                : newEditableCosting(),
+                            }))
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-sm">
+                      {costingResults[index] ? (
+                        <>
+                          Landed cost:{" "}
+                          <b>{formatMoney(costingResults[index].landedCost, currency)}</b>
+                          <span className="mx-2 text-muted-foreground">→</span>
+                          Unit selling price:{" "}
+                          <b>{formatMoney(costingResults[index].unitSellingPrice, currency)}</b>
+                          <span className="ml-2 text-muted-foreground">
+                            × {row.quantity || "0"} ={" "}
+                            {formatMoney(
+                              costingResults[index].unitSellingPrice * (Number(row.quantity) || 0),
+                              currency,
+                            )}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          Enter a valid list or cost price and non-negative rates to calculate.
+                        </span>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        updateRow(index, (item) => ({
+                          ...item,
+                          costing: item.costing
+                            ? {
+                                ...item.costing,
+                                unbsRate: "15",
+                                dutyRate: "10",
+                                financingRate: "5",
+                              }
+                            : newEditableCosting(),
+                        }))
+                      }
+                    >
+                      Apply common rates (15/10/5%)
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Costing is off for this item. Enter its selling price in Step 3.
+                </p>
+              )}
+            </section>
+          ),
+        )}
+      </div>
+    </section>
+  );
+}
+
+function LineItemsField({
+  value,
+  currency,
+  taxRate,
+  isQuotation,
+  showCosting,
+  allowPriceOverride,
+  onChange,
+}: {
+  value: string;
+  currency: string;
+  taxRate: number;
+  isQuotation: boolean;
+  showCosting?: boolean;
+  allowPriceOverride?: boolean;
+  onChange: (value: string, total: number) => void;
+}) {
+  const canEditCosting = showCosting ?? isQuotation;
   const rows = readEditableLineItems(value);
   const updateRows = (next: EditableLineItem[]) => {
-    onChange(JSON.stringify(next), lineItemsTotal(next, taxRate));
+    const updated = next.map((row) => {
+      if (!row.costing?.enabled) return row;
+      const result = quotationCostingResult(row.costing);
+      return result ? { ...row, unitPrice: String(result.unitSellingPrice) } : row;
+    });
+    onChange(JSON.stringify(updated), lineItemsTotal(updated, taxRate));
   };
+  const costingResults = rows.map((row) => quotationCostingResult(row.costing));
+  const updateRow = (index: number, update: (row: EditableLineItem) => EditableLineItem) =>
+    updateRows(rows.map((row, rowIndex) => (rowIndex === index ? update(row) : row)));
   const moveRow = (index: number, destination: number) => {
     if (destination < 0 || destination >= rows.length || destination === index) return;
     const next = [...rows];
@@ -2865,7 +3776,11 @@ function LineItemsField({
         <div>
           <h3 className="text-sm font-semibold">Line items</h3>
           <p className="text-xs text-muted-foreground">
-            Enter one item per row. Tax is calculated once on the document subtotal.
+            {allowPriceOverride
+              ? "Review and edit lines prefilled from Step 2; editing a selling price makes that line manual. "
+              : "Enter one item per row. "}
+            {isQuotation && !allowPriceOverride ? "Cost-plus pricing is optional. " : ""}
+            {isQuotation ? "VAT" : "Tax"} is calculated once on the document subtotal.
           </p>
         </div>
         <div className="flex gap-2">
@@ -2953,7 +3868,24 @@ function LineItemsField({
                 <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Item {String(index + 1).padStart(2, "0")}
                 </span>
-                <div className="flex items-center">
+                <div className="flex items-center gap-1">
+                  {canEditCosting && (
+                    <label className="mr-2 flex items-center gap-2 text-xs font-medium normal-case">
+                      <Switch
+                        checked={Boolean(row.costing?.enabled)}
+                        onCheckedChange={(enabled) =>
+                          updateRow(index, (item) => ({
+                            ...item,
+                            costing: item.costing
+                              ? { ...item.costing, enabled }
+                              : newEditableCosting(),
+                          }))
+                        }
+                        aria-label={`Use cost-plus pricing for item ${index + 1}`}
+                      />
+                      Cost-plus
+                    </label>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -3040,17 +3972,126 @@ function LineItemsField({
                     type="number"
                     min="0"
                     step="0.01"
-                    value={row.unitPrice}
-                    onChange={(event) =>
-                      updateRows(
-                        rows.map((item, rowIndex) =>
-                          rowIndex === index ? { ...item, unitPrice: event.target.value } : item,
-                        ),
-                      )
+                    value={row.costing?.enabled && !costingResults[index] ? "" : row.unitPrice}
+                    readOnly={Boolean(row.costing?.enabled && !allowPriceOverride)}
+                    aria-label={
+                      row.costing?.enabled
+                        ? `Calculated unit price for item ${index + 1}`
+                        : `Unit price for item ${index + 1}`
                     }
+                    onChange={(event) => {
+                      const next = rows.map((item, rowIndex) =>
+                        rowIndex === index
+                          ? {
+                              ...item,
+                              unitPrice: event.target.value,
+                              ...(allowPriceOverride && item.costing
+                                ? { costing: { ...item.costing, enabled: false } }
+                                : {}),
+                            }
+                          : item,
+                      );
+                      if (allowPriceOverride) {
+                        onChange(JSON.stringify(next), lineItemsTotal(next, taxRate));
+                      } else {
+                        updateRows(next);
+                      }
+                    }}
                   />
                 </label>
               </div>
+              {canEditCosting && row.costing?.enabled && (
+                <div className="mt-4 space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-semibold">Internal costing</h4>
+                      <p className="text-xs text-muted-foreground">
+                        Percentages apply sequentially after freight. Cost price is the calculation
+                        base; list price is used when cost price is blank.
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Costing excludes installation, commissioning, maintenance, warranty, and
+                        delivery; state any inclusions or exclusions in Terms &amp; Conditions.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        updateRow(index, (item) => ({
+                          ...item,
+                          costing: item.costing
+                            ? {
+                                ...item.costing,
+                                unbsRate: "15",
+                                dutyRate: "10",
+                                financingRate: "5",
+                              }
+                            : newEditableCosting(),
+                        }))
+                      }
+                    >
+                      Apply common rates (15/10/5%)
+                    </Button>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {quotationCostingFields.map((field) => (
+                      <label key={field.key} className="space-y-1.5 text-sm font-medium">
+                        {field.label}
+                        <Input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={row.costing?.[field.key] ?? ""}
+                          required={field.key === "costPrice" && !row.costing?.listPrice.trim()}
+                          onChange={(event) =>
+                            updateRow(index, (item) => ({
+                              ...item,
+                              costing: item.costing
+                                ? { ...item.costing, [field.key]: event.target.value }
+                                : newEditableCosting(),
+                            }))
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  {costingResults[index] ? (
+                    <div className="grid gap-2 rounded-md bg-background/80 p-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                      <span>
+                        Freight: <b>{formatMoney(Number(row.costing.freight || 0), currency)}</b>
+                      </span>
+                      <span>
+                        UNBS: <b>{formatMoney(costingResults[index].unbsAmount, currency)}</b>
+                      </span>
+                      <span>
+                        Duty: <b>{formatMoney(costingResults[index].dutyAmount, currency)}</b>
+                      </span>
+                      <span>
+                        Financing:{" "}
+                        <b>{formatMoney(costingResults[index].financingAmount, currency)}</b>
+                      </span>
+                      <span>
+                        Landed cost:{" "}
+                        <b>{formatMoney(costingResults[index].landedCost, currency)}</b>
+                      </span>
+                      <span>
+                        Markup: <b>{formatMoney(costingResults[index].markupAmount, currency)}</b>
+                      </span>
+                      <span className="sm:col-span-2 lg:col-span-2">
+                        Unit selling price:{" "}
+                        <b>{formatMoney(costingResults[index].unitSellingPrice, currency)}</b>
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Enter a valid list or cost price and non-negative rates to calculate this
+                      item.
+                    </p>
+                  )}
+                </div>
+              )}
               <p className="mt-2 text-right text-xs text-muted-foreground">
                 Line subtotal:{" "}
                 <span className="font-semibold text-foreground">
@@ -3069,10 +4110,12 @@ function LineItemsField({
           Subtotal <b className="ml-1 text-foreground">{formatMoney(subtotal, currency)}</b>
         </span>
         <span className="text-muted-foreground">
-          Tax ({taxRate}%) <b className="ml-1 text-foreground">{formatMoney(tax, currency)}</b>
+          {isQuotation ? "VAT" : "Tax"} ({taxRate}%){" "}
+          <b className="ml-1 text-foreground">{formatMoney(tax, currency)}</b>
         </span>
         <span className="font-semibold">
-          Total incl. tax <b className="ml-1">{formatMoney(total, currency)}</b>
+          Total incl. {isQuotation ? "VAT" : "tax"}{" "}
+          <b className="ml-1">{formatMoney(total, currency)}</b>
         </span>
       </div>
     </section>
@@ -3082,14 +4125,18 @@ function LineItemsField({
 function FieldControl({
   field,
   value,
+  moduleKey,
+  purchaseOrders,
   options,
   optionLabels,
   disabled,
   onError,
   onChange,
 }: {
-  field: DemoField;
-  value: DemoRecord[keyof DemoRecord] | undefined;
+  field: ErpField;
+  value: ErpRecord[keyof ErpRecord] | undefined;
+  moduleKey: string;
+  purchaseOrders: LinkedPurchaseOrderOption[];
   options?: string[] | undefined;
   optionLabels?: Record<string, string> | undefined;
   disabled?: boolean | undefined;
@@ -3181,6 +4228,15 @@ function FieldControl({
             e-signature. Maximum 512 KB.
           </p>
         </div>
+      ) : field.key === "lpo" && ["invoices", "deliveries"].includes(moduleKey) ? (
+        <LinkedPurchaseOrderSelect
+          value={String(value ?? "")}
+          orders={purchaseOrders}
+          onChange={onChange}
+          disabled={disabled}
+          ariaLabel={field.label}
+          id={id}
+        />
       ) : field.type === "select" ? (
         <NativeSelect
           id={id}
@@ -3225,30 +4281,44 @@ function FieldControl({
           className="ml-2 size-4 accent-primary"
         />
       ) : (
-        <Input
-          id={id}
-          type={field.type ?? "text"}
-          value={String(value ?? "")}
-          onChange={(event) =>
-            onChange(
-              field.type === "number"
-                ? event.target.value === ""
-                  ? ""
-                  : Number(event.target.value)
-                : event.target.value,
-            )
-          }
-          required={field.required}
-          disabled={disabled}
-          min={field.type === "number" ? "0" : undefined}
-          step={field.type === "number" ? "0.01" : undefined}
-        />
+        <>
+          <Input
+            id={id}
+            list={
+              field.key === "counterparty" && moduleKey === "quotations"
+                ? `${id}-options`
+                : undefined
+            }
+            type={field.type ?? "text"}
+            value={String(value ?? "")}
+            onChange={(event) =>
+              onChange(
+                field.type === "number"
+                  ? event.target.value === ""
+                    ? ""
+                    : Number(event.target.value)
+                  : event.target.value,
+              )
+            }
+            required={field.required}
+            disabled={disabled}
+            min={field.type === "number" ? "0" : undefined}
+            step={field.type === "number" ? "0.01" : undefined}
+          />
+          {field.key === "counterparty" && moduleKey === "quotations" && (
+            <datalist id={`${id}-options`}>
+              {(options ?? []).map((option) => (
+                <option key={option} value={option} />
+              ))}
+            </datalist>
+          )}
+        </>
       )}
     </label>
   );
 }
 
-function renderCell(record: DemoRecord, key: keyof DemoRecord) {
+function renderCell(record: ErpRecord, key: keyof ErpRecord) {
   const value = record[key];
   if (key === "status") {
     const status = String(value);
@@ -3273,7 +4343,7 @@ function renderCell(record: DemoRecord, key: keyof DemoRecord) {
   return String(value ?? "—") || "—";
 }
 
-function isOverdueRecord(record: DemoRecord) {
+function isOverdueRecord(record: ErpRecord) {
   const resolvedStatuses = new Set([
     "paid",
     "void",
@@ -3298,11 +4368,11 @@ function isOverdueRecord(record: DemoRecord) {
   );
 }
 
-function sortableValue(value: DemoRecord[keyof DemoRecord]) {
+function sortableValue(value: ErpRecord[keyof ErpRecord]) {
   return typeof value === "string" || typeof value === "number" ? value : null;
 }
 
-function csvValue(record: DemoRecord, key: keyof DemoRecord) {
+function csvValue(record: ErpRecord, key: keyof ErpRecord) {
   const value = record[key];
   return key === "amount"
     ? `${record.currency} ${String(value)}`
@@ -3313,7 +4383,7 @@ function csvValue(record: DemoRecord, key: keyof DemoRecord) {
         : "";
 }
 
-function projectLinkedGroups(project: DemoRecord) {
+function projectLinkedGroups(project: ErpRecord) {
   const definitions = [
     { key: "issues", label: "Project issues" },
     { key: "quotations", label: "Quotations" },
@@ -3329,7 +4399,7 @@ function projectLinkedGroups(project: DemoRecord) {
   ];
   return definitions.map((definition) => ({
     ...definition,
-    records: getDemoRecords(definition.key).filter((record) => {
+    records: getRecords(definition.key).filter((record) => {
       if (record.archived) return false;
       if (
         record.project === project.title ||
@@ -3415,7 +4485,7 @@ function HistoryEntry({
 
 function parseHistoryChanges(details: string, moduleKey: string) {
   const fieldLabels = new Map(
-    (DEMO_MODULES.find((item) => item.key === moduleKey)?.fields ?? []).map((field) => [
+    (ERP_MODULES.find((item) => item.key === moduleKey)?.fields ?? []).map((field) => [
       field.key,
       field.label,
     ]),
@@ -3508,21 +4578,26 @@ function formatHistoryEntry(value: unknown): string {
 }
 
 function DetailList({
+  title = "Details",
   module,
   record,
   onSaveField,
   items,
 }: {
-  module?: DemoModule;
-  record?: DemoRecord;
-  onSaveField?: (values: Partial<DemoRecord>) => void;
-  items: { key?: string; label: string; value: ReactNode; editable?: boolean; field?: DemoField }[];
+  title?: string;
+  module?: ErpModule;
+  record?: ErpRecord;
+  onSaveField?: (values: Partial<ErpRecord>) => void;
+  items: { key?: string; label: string; value: ReactNode; editable?: boolean; field?: ErpField }[];
 }) {
+  const purchaseOrders = useRecords("lpos").filter((order) => !order.archived);
+  const purchaseOrderOptions = toPurchaseOrderOptions(purchaseOrders);
+
   return (
     <section className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm">
       <div className="flex items-center justify-between border-b px-5 py-4">
         <div>
-          <h2 className="text-sm font-semibold">Details</h2>
+          <h2 className="text-sm font-semibold">{title}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Click the edit icon to update each value.
           </p>
@@ -3559,6 +4634,11 @@ function DetailList({
                   value={String(record[field.key] ?? "")}
                   display={item.value}
                   editable={item.editable ?? false}
+                  purchaseOrders={
+                    ["invoices", "deliveries"].includes(module.key) && field.key === "lpo"
+                      ? purchaseOrderOptions
+                      : undefined
+                  }
                   onSave={(next) => onSaveField({ [field.key]: next })}
                 />
               );
@@ -3705,13 +4785,15 @@ function EditableDetailValue({
   value,
   display,
   editable,
+  purchaseOrders,
   onSave,
 }: {
-  module: DemoModule;
-  field: DemoField;
+  module: ErpModule;
+  field: ErpField;
   value: string;
   display: ReactNode;
   editable: boolean;
+  purchaseOrders?: LinkedPurchaseOrderOption[] | undefined;
   onSave: (value: string | boolean) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -3742,7 +4824,7 @@ function EditableDetailValue({
     onSave(draft);
     setEditing(false);
   };
-  const activeUsers = getDemoRecords("users")
+  const activeUsers = getRecords("users")
     .filter((user) => !user.archived && String(user.status ?? "Active") === "Active")
     .map((user) => String(user.title ?? user["name"] ?? "").trim())
     .filter(Boolean);
@@ -3770,6 +4852,14 @@ function EditableDetailValue({
             setEditing(false);
           }}
           aria-label={field.label}
+        />
+      ) : field.key === "lpo" && purchaseOrders ? (
+        <LinkedPurchaseOrderSelect
+          value={draft}
+          orders={purchaseOrders}
+          onChange={setDraft}
+          ariaLabel={field.label}
+          className="h-9 flex-1"
         />
       ) : dropdownOptions ? (
         <NativeSelect
@@ -3823,9 +4913,9 @@ function EditableLineItems({
   onSave,
   display,
 }: {
-  record: DemoRecord;
-  module: DemoModule;
-  onSave: (values: Partial<DemoRecord>) => void;
+  record: ErpRecord;
+  module: ErpModule;
+  onSave: (values: Partial<ErpRecord>) => void;
   display: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -3838,20 +4928,30 @@ function EditableLineItems({
   const saveRows = (next: EditableLineItem[]) => {
     setRows(next);
     const taxRate = Number(record["taxRate"] || 0);
-    const values: Partial<DemoRecord> = {
+    const values: Partial<ErpRecord> = {
       lineItems: JSON.stringify(
-        next.map(({ type, modelPartNumber, description, quantity, unitPrice }) => ({
-          type,
-          modelPartNumber,
-          description,
-          quantity,
-          unitPrice,
+        next.map((item) => ({
+          type: item.type === "heading" ? "heading" : "item",
+          ...(item.modelPartNumber ? { modelPartNumber: item.modelPartNumber } : {}),
+          ...(item.supplier ? { supplier: item.supplier } : {}),
+          description: item.description,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          ...(item.costing ? { costing: item.costing } : {}),
         })),
       ),
       amount: lineItemsTotal(next, taxRate),
     };
     if (module.key === "invoices") values["outstandingBalance"] = values.amount ?? 0;
     onSave(values);
+  };
+  const moveRow = (index: number, destination: number) => {
+    if (destination < 0 || destination >= rows.length || destination === index) return;
+    const next = [...rows];
+    const [row] = next.splice(index, 1);
+    if (!row) return;
+    next.splice(destination, 0, row);
+    saveRows(next);
   };
 
   if (!editing) {
@@ -3875,9 +4975,36 @@ function EditableLineItems({
             key={index}
             className="grid gap-2 rounded-md border-l-4 border-emerald-600 bg-emerald-50 p-3 dark:bg-emerald-950/30"
           >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Title row
+              </span>
+              <div className="flex items-center">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Move title row ${index + 1} up`}
+                  disabled={index === 0}
+                  onClick={() => moveRow(index, index - 1)}
+                >
+                  <ArrowUp />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Move title row ${index + 1} down`}
+                  disabled={index === rows.length - 1}
+                  onClick={() => moveRow(index, index + 1)}
+                >
+                  <ArrowDown />
+                </Button>
+              </div>
+            </div>
             <Input
               value={row.description}
-              aria-label="Title row"
+              aria-label={`Title row ${index + 1}`}
               onChange={(event) => {
                 const next = rows.map((item, itemIndex) =>
                   itemIndex === index ? { ...item, description: event.target.value } : item,
@@ -3935,7 +5062,13 @@ function EditableLineItems({
               onChange={(event) =>
                 saveRows(
                   rows.map((item, itemIndex) =>
-                    itemIndex === index ? { ...item, unitPrice: event.target.value } : item,
+                    itemIndex === index
+                      ? {
+                          ...item,
+                          unitPrice: event.target.value,
+                          ...(item.costing ? { costing: { ...item.costing, enabled: false } } : {}),
+                        }
+                      : item,
                   ),
                 )
               }
@@ -3973,8 +5106,8 @@ function EditableLineItems({
 }
 
 function formatRecordField(
-  record: DemoRecord,
-  field: DemoField,
+  record: ErpRecord,
+  field: ErpField,
   transactionDocument: TransactionDocumentModel | null,
   showLineItemTotal: boolean,
 ): ReactNode {

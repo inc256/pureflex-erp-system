@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-// The UI-only workspace opens directly into its local demo dashboard.
+// The local SQLite workspace opens directly into its dashboard.
 export const Route = createFileRoute("/")({
   ssr: false,
   head: () => ({

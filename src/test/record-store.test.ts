@@ -1,24 +1,87 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { saveSqliteSnapshot } from "@/lib/sqlite.functions";
 import {
-  DEMO_MODULES,
+  ERP_MODULES,
   addProjectComment,
-  archiveDemoRecord,
+  archiveRecord,
   calculateReceiptOutstandingBalance,
   closeOverdueProjects,
+  deleteRecord,
   generateNextReference,
-  getDemoRecords,
+  getRecords,
   getExchangeRateToUGX,
   getProjectComments,
+  getDefaultCurrency,
+  getDefaultQuotationVatRate,
+  flushSqliteWrites,
+  hydrateSqliteStore,
   isValidReferenceFormat,
-  resetDemoData,
-  saveDemoRecord,
-} from "@/lib/demo-store";
+  resetRecordStore,
+  saveRecord,
+} from "@/lib/record-store";
 
-describe("local demo workspace", () => {
-  afterEach(() => resetDemoData());
+vi.mock("@/lib/sqlite.functions", () => ({
+  saveSqliteSnapshot: vi.fn(),
+}));
+
+describe("SQLite-backed ERP records", () => {
+  afterEach(() => {
+    vi.mocked(saveSqliteSnapshot).mockReset();
+    resetRecordStore();
+  });
+
+  it("seeds required settings defaults and preserves customized values", async () => {
+    vi.mocked(saveSqliteSnapshot).mockResolvedValue({ ok: true });
+    hydrateSqliteStore({ recordsByModule: {}, projectCommentsById: {} });
+
+    let settings = getRecords("settings");
+    expect(settings.some((setting) => setting.title === "Company name")).toBe(true);
+    expect(settings.some((setting) => setting.title === "TIN")).toBe(true);
+    expect(settings.some((setting) => setting.title === "Bank account name")).toBe(true);
+    expect(getDefaultCurrency(settings)).toBe("UGX");
+    expect(getDefaultQuotationVatRate(settings)).toBe(18);
+    for (const module of ERP_MODULES) {
+      expect(
+        settings.some(
+          (setting) =>
+            setting.title === `Reference format · ${module.key}` &&
+            setting.description === "{PREFIX}-{YYYY}-{SEQ}",
+        ),
+      ).toBe(true);
+    }
+    await flushSqliteWrites();
+    expect(saveSqliteSnapshot).toHaveBeenCalledTimes(1);
+
+    const companyName = settings.find((setting) => setting.title === "Company name");
+    if (!companyName) throw new Error("The default company-name setting was not created.");
+    saveRecord("settings", { description: "Custom company name" }, companyName.id);
+    await flushSqliteWrites();
+    settings = getRecords("settings");
+    hydrateSqliteStore({ recordsByModule: { settings }, projectCommentsById: {} });
+
+    expect(
+      getRecords("settings").filter((setting) => setting.title === "Company name"),
+    ).toHaveLength(1);
+    expect(
+      getRecords("settings").find((setting) => setting.title === "Company name")?.description,
+    ).toBe("Custom company name");
+    await flushSqliteWrites();
+  });
+
+  it("reports failed SQLite writes when the save is flushed", async () => {
+    const persistenceError = new Error("SQLite is unavailable.");
+    vi.mocked(saveSqliteSnapshot).mockResolvedValue({ ok: true });
+    hydrateSqliteStore({ recordsByModule: {}, projectCommentsById: {} });
+    await flushSqliteWrites();
+    vi.mocked(saveSqliteSnapshot).mockRejectedValueOnce(persistenceError);
+
+    saveRecord("users", { reference: "USR-2026-001", title: "Test User", status: "Active" });
+
+    await expect(flushSqliteWrites()).rejects.toBe(persistenceError);
+  });
 
   it("provides a local UI module for every sidebar destination", () => {
-    const keys = new Set(DEMO_MODULES.map((module) => module.key));
+    const keys = new Set(ERP_MODULES.map((module) => module.key));
     expect(keys.size).toBeGreaterThanOrEqual(20);
     expect(keys.has("projects")).toBe(true);
     expect(keys.has("payment-vouchers")).toBe(true);
@@ -27,12 +90,20 @@ describe("local demo workspace", () => {
   });
 
   it("generates references from per-module templates configured in Settings", () => {
-    const projectModule = DEMO_MODULES.find((item) => item.key === "projects");
-    const existing = getDemoRecords("projects")[0];
-    const settings = getDemoRecords("settings");
-    const projectFormat = settings.find((item) => item.title === "Reference format · projects");
-    if (!projectModule || !existing) throw new Error("Project test data is unavailable.");
-    expect(projectFormat?.description).toBe("{PREFIX}-{YYYY}-{SEQ}");
+    const projectModule = ERP_MODULES.find((item) => item.key === "projects");
+    if (!projectModule) throw new Error("Project module is unavailable.");
+    const existing = saveRecord("projects", {
+      reference: "PRJ-2026-007",
+      title: "Existing project",
+      status: "Planning",
+    });
+    const settings = [
+      saveRecord("settings", {
+        title: "Reference format · projects",
+        description: "{PREFIX}-{YYYY}-{SEQ}",
+        status: "Active",
+      }),
+    ];
     for (const key of [
       "receipts",
       "payment-vouchers",
@@ -40,22 +111,14 @@ describe("local demo workspace", () => {
       "deliveries",
       "documents",
     ]) {
-      expect(settings.some((item) => item.title === `Reference format · ${key}`)).toBe(true);
-      const module = DEMO_MODULES.find((item) => item.key === key);
+      const module = ERP_MODULES.find((item) => item.key === key);
       if (!module) throw new Error(`Missing ${key} module test fixture.`);
-      expect(generateNextReference(module, [], settings, 2026)).toBe(
+      expect(generateNextReference(module, [], [], 2026)).toBe(
         `${module.referencePrefix}-2026-001`,
       );
     }
-    expect(settings.some((item) => item.title === "Project reference format")).toBe(false);
-    expect(settings.some((item) => item.title === "Customer invoice format")).toBe(false);
 
-    const generated = generateNextReference(
-      projectModule,
-      [{ ...existing, reference: "PRJ-2026-007" }],
-      settings,
-      2026,
-    );
+    const generated = generateNextReference(projectModule, [existing], settings, 2026);
     expect(generated).toBe("PRJ-2026-008");
     expect(isValidReferenceFormat("{PREFIX}/{YYYY}/{SEQ}")).toBe(true);
     expect(isValidReferenceFormat("PRJ-{SEQ}")).toBe(false);
@@ -71,73 +134,90 @@ describe("local demo workspace", () => {
     ).toThrow(/must contain/);
   });
 
-  it("provides editable demo registers for each administration module", () => {
-    const users = DEMO_MODULES.find((module) => module.key === "users");
-    const settings = DEMO_MODULES.find((module) => module.key === "settings");
-    const audit = DEMO_MODULES.find((module) => module.key === "audit");
+  it("provides editable registers for each administration module", () => {
+    const users = ERP_MODULES.find((module) => module.key === "users");
+    const settings = ERP_MODULES.find((module) => module.key === "settings");
+    const audit = ERP_MODULES.find((module) => module.key === "audit");
 
     expect(users?.fields.some((field) => field.key === "category" && field.required)).toBe(true);
-    expect(users?.fields.some((field) => field.key === "permissions")).toBe(true);
-    expect(settings?.seeds.length).toBeGreaterThanOrEqual(10);
+    expect(
+      users?.fields.some((field) =>
+        ["department", "responsibilities", "permissions"].includes(field.key),
+      ),
+    ).toBe(false);
     expect(
       settings?.fields.some((field) => field.key === "category" && field.options?.length),
     ).toBe(true);
-    const customers = DEMO_MODULES.find((module) => module.key === "customers");
+    const customers = ERP_MODULES.find((module) => module.key === "customers");
     expect(
       ["location", "counterparty", "owner"].every((key) =>
         customers?.fields.some((field) => field.key === key && field.required),
       ),
     ).toBe(true);
-    const quotations = DEMO_MODULES.find((module) => module.key === "quotations");
+    const quotations = ERP_MODULES.find((module) => module.key === "quotations");
     expect(
-      ["recipientLocation", "recipientContact", "recipientEmail"].every((key) =>
+      ["attentionName", "recipientLocation", "recipientContact", "recipientEmail"].every((key) =>
         quotations?.fields.some((field) => field.key === key && field.required),
       ),
     ).toBe(true);
     expect(audit?.action).toBe("audit");
     expect(audit?.fields.some((field) => field.key === "description")).toBe(true);
     expect(
-      settings?.seeds.some(
-        (setting) => setting.title === "TIN" && setting.category === "Company profile",
-      ),
+      settings?.fields.some((field) => field.key === "description" && field.type === "textarea"),
     ).toBe(true);
   });
 
-  it("persists local record edits and audit events without a backend", () => {
-    resetDemoData();
-    const created = saveDemoRecord("projects", {
+  it("tracks record edits and audit events in the active store", () => {
+    resetRecordStore();
+    const created = saveRecord("projects", {
       reference: "PRJ-2026-999",
-      title: "Local demo test project",
+      title: "SQLite test project",
       status: "Planning",
       dueDate: "2026-12-31",
     });
 
-    expect(getDemoRecords("projects").some((record) => record.id === created.id)).toBe(true);
-    expect(
-      getDemoRecords("audit").some((record) => record.counterparty === created.reference),
-    ).toBe(true);
-
-    archiveDemoRecord("projects", created.id, true, "Test archive");
-    expect(getDemoRecords("projects").find((record) => record.id === created.id)?.archived).toBe(
+    expect(getRecords("projects").some((record) => record.id === created.id)).toBe(true);
+    expect(getRecords("audit").some((record) => record.counterparty === created.reference)).toBe(
       true,
     );
+
+    archiveRecord("projects", created.id, true, "Test archive");
+    expect(getRecords("projects").find((record) => record.id === created.id)?.archived).toBe(true);
+  });
+
+  it("deletes quotations and records the deletion in audit history", () => {
+    resetRecordStore();
+    const quotation = saveRecord("quotations", {
+      reference: "QUO-2026-999",
+      title: "Quotation to delete",
+      status: "Draft",
+    });
+
+    expect(deleteRecord("quotations", quotation.id)).toBe(true);
+    expect(getRecords("quotations").some((record) => record.id === quotation.id)).toBe(false);
+    expect(
+      getRecords("audit").some(
+        (record) => record.counterparty === quotation.reference && record["category"] === "Deleted",
+      ),
+    ).toBe(true);
+    expect(deleteRecord("quotations", quotation.id)).toBe(false);
   });
 
   it("closes active projects when their deadline is reached", () => {
-    resetDemoData();
-    const overdue = saveDemoRecord("projects", {
+    resetRecordStore();
+    const overdue = saveRecord("projects", {
       reference: "PRJ-2026-997",
       title: "Overdue project",
       status: "In progress",
       dueDate: "2026-10-29",
     });
-    const completed = saveDemoRecord("projects", {
+    const completed = saveRecord("projects", {
       reference: "PRJ-2026-996",
       title: "Completed project",
       status: "Completed",
       dueDate: "2026-10-28",
     });
-    const future = saveDemoRecord("projects", {
+    const future = saveRecord("projects", {
       reference: "PRJ-2026-995",
       title: "Future project",
       status: "Planning",
@@ -145,32 +225,35 @@ describe("local demo workspace", () => {
     });
 
     expect(closeOverdueProjects("2026-10-29").map((project) => project.id)).toContain(overdue.id);
-    expect(getDemoRecords("projects").find((project) => project.id === overdue.id)?.status).toBe(
+    expect(getRecords("projects").find((project) => project.id === overdue.id)?.status).toBe(
       "Closed",
     );
-    expect(getDemoRecords("projects").find((project) => project.id === completed.id)?.status).toBe(
+    expect(getRecords("projects").find((project) => project.id === completed.id)?.status).toBe(
       "Completed",
     );
-    expect(getDemoRecords("projects").find((project) => project.id === future.id)?.status).toBe(
+    expect(getRecords("projects").find((project) => project.id === future.id)?.status).toBe(
       "Planning",
     );
-    expect(DEMO_MODULES.find((module) => module.key === "projects")?.statuses).toContain("Closed");
+    expect(ERP_MODULES.find((module) => module.key === "projects")?.statuses).toContain("Closed");
   });
 
   it("keeps project comments with the stage where they were posted", () => {
-    resetDemoData();
-    const project = getDemoRecords("projects")[0];
-    const activeUser = getDemoRecords("users").find((user) => user.status === "Active");
-    expect(activeUser).toBeDefined();
+    resetRecordStore();
+    const project = saveRecord("projects", {
+      reference: "PRJ-2026-981",
+      title: "Comment test project",
+      status: "Planning",
+    });
+    const activeUser = saveRecord("users", { title: "Test User", status: "Active" });
 
     const comment = addProjectComment(project.id, "Installation is underway.", activeUser?.title);
 
     expect(comment.stage).toBe(project.status);
     expect(comment.taggedUser).toBe(activeUser?.title);
     expect(getProjectComments(project.id)).toEqual([comment]);
-    expect(
-      getDemoRecords("audit").some((record) => record.category === "Project comment added"),
-    ).toBe(true);
+    expect(getRecords("audit").some((record) => record.category === "Project comment added")).toBe(
+      true,
+    );
     expect(() => addProjectComment(project.id, "   ")).toThrow(
       "A project comment cannot be empty.",
     );
@@ -180,12 +263,24 @@ describe("local demo workspace", () => {
   });
 
   it("allows project comments to tag linked receipts, invoices and files", () => {
-    resetDemoData();
-    const project = getDemoRecords("projects")[0];
-    const invoice = getDemoRecords("invoices").find((record) => record.project === project.title);
-    const receipt = getDemoRecords("receipts").find((record) => record.project === project.title);
-    if (!invoice || !receipt) throw new Error("Linked comment test records are unavailable.");
-    const file = saveDemoRecord("documents", {
+    resetRecordStore();
+    const project = saveRecord("projects", {
+      reference: "PRJ-2026-980",
+      title: "Linked comment project",
+      status: "Planning",
+    });
+    const invoice = saveRecord("invoices", {
+      reference: "INV-2026-980",
+      title: "Project invoice",
+      project: project.title,
+      status: "Unpaid",
+    });
+    const receipt = saveRecord("receipts", {
+      reference: "RCT-2026-980",
+      title: "Project receipt",
+      project: project.title,
+    });
+    const file = saveRecord("documents", {
       reference: "DOC-2026-998",
       title: "Installation photos",
       counterparty: `${project.reference} · ${project.title}`,
@@ -224,13 +319,13 @@ describe("local demo workspace", () => {
     ]);
     expect(() =>
       addProjectComment(project.id, "Invalid tag.", undefined, [
-        { moduleKey: "users", recordId: getDemoRecords("users")[0].id },
+        { moduleKey: "users", recordId: "unsupported-user" },
       ]),
     ).toThrow("Choose a supported project-related record to tag.");
   });
 
   it("requires a validity date for quotations while keeping project links optional", () => {
-    const quotation = DEMO_MODULES.find((module) => module.key === "quotations");
+    const quotation = ERP_MODULES.find((module) => module.key === "quotations");
     const validityDate = quotation?.fields.find((field) => field.key === "validityDate");
     const exchangeRate = quotation?.fields.find((field) => field.key === "exchangeRate");
 
@@ -245,13 +340,20 @@ describe("local demo workspace", () => {
       type: "select",
       label: "Responsible person",
     });
-    expect(quotation?.seeds.every((record) => Boolean(record.validityDate))).toBe(true);
     expect(quotation?.columns.some((column) => column.key === "validityDate")).toBe(true);
     expect(getExchangeRateToUGX("UGX")).toBe(1);
-    expect(getExchangeRateToUGX("USD")).toBe(3750);
+    expect(
+      getExchangeRateToUGX("USD", [
+        saveRecord("settings", {
+          title: "Exchange rate (USD to UGX)",
+          description: "3750",
+          status: "Active",
+        }),
+      ]),
+    ).toBe(3750);
     expect(getExchangeRateToUGX("EUR")).toBeUndefined();
 
-    const standaloneQuotation = saveDemoRecord("quotations", {
+    const standaloneQuotation = saveRecord("quotations", {
       reference: "QUO-2026-998",
       title: "Standalone quote",
       date: "2026-10-25",
@@ -263,12 +365,12 @@ describe("local demo workspace", () => {
   });
 
   it("names and exposes the user register as User Management", () => {
-    const users = DEMO_MODULES.find((module) => module.key === "users");
+    const users = ERP_MODULES.find((module) => module.key === "users");
     expect(users?.title).toBe("User Management");
   });
 
   it("requires a generated project reference number", () => {
-    const project = DEMO_MODULES.find((module) => module.key === "projects");
+    const project = ERP_MODULES.find((module) => module.key === "projects");
 
     expect(project?.fields.find((field) => field.key === "reference")).toMatchObject({
       label: "Project reference",
@@ -293,12 +395,14 @@ describe("local demo workspace", () => {
         ["category", "description", "actualCosts", "purchaseCommitments"].includes(field.key),
       ),
     ).toBe(false);
-    expect(project?.seeds.every((record) => Boolean(record.scopeProgress))).toBe(true);
     expect(
-      DEMO_MODULES.find((module) => module.key === "quotations")?.fields.some((field) =>
+      ERP_MODULES.find((module) => module.key === "quotations")?.fields.some((field) =>
         /revision reason/i.test(field.label),
       ),
     ).toBe(false);
+    expect(ERP_MODULES.find((module) => module.key === "quotations")?.fields).toContainEqual(
+      expect.objectContaining({ key: "procurementReference", label: "Proc. Ref. No." }),
+    );
   });
 
   it("uses repeatable line items for applicable transaction documents", () => {
@@ -316,14 +420,14 @@ describe("local demo workspace", () => {
     ];
 
     for (const key of itemizedModules) {
-      const fields = DEMO_MODULES.find((module) => module.key === key)?.fields;
+      const fields = ERP_MODULES.find((module) => module.key === key)?.fields;
       expect(fields).toContainEqual(expect.objectContaining({ key: "lineItems", required: true }));
       expect(fields).toContainEqual(expect.objectContaining({ key: "taxRate" }));
     }
   });
 
   it("configures transaction dropdowns, settings-backed rates, and item-derived LPO and delivery totals", () => {
-    const module = (key: string) => DEMO_MODULES.find((item) => item.key === key);
+    const module = (key: string) => ERP_MODULES.find((item) => item.key === key);
     const invoices = module("invoices");
     const receipts = module("receipts");
     const lpos = module("lpos");
@@ -338,12 +442,10 @@ describe("local demo workspace", () => {
     expect(lpos?.fields.some((field) => field.key === "exchangeRate")).toBe(false);
     expect(receipts?.statuses).toEqual([]);
     expect(receipts?.columns.some((column) => column.key === "status")).toBe(false);
-    expect(receipts?.seeds.every((seed) => !seed.status)).toBe(true);
     for (const item of [invoices, receipts, lpos, vouchers, deliveries]) {
       expect(item?.fields.some((field) => field.key === "category")).toBe(false);
     }
     expect(invoices?.fields.some((field) => field.key === "quotation")).toBe(false);
-    expect(invoices?.fields.find((field) => field.key === "customerOrder")?.type).toBe("select");
     expect(invoices?.fields.find((field) => field.key === "owner")).toMatchObject({
       label: "Responsible person",
       type: "select",
@@ -382,7 +484,7 @@ describe("local demo workspace", () => {
       "deliveries",
     ]) {
       expect(
-        DEMO_MODULES.find((item) => item.key === key)?.fields.find(
+        ERP_MODULES.find((item) => item.key === key)?.fields.find(
           (field) => field.key === "useDigitalSignature",
         ),
       ).toMatchObject({ label: "Use digital signature", type: "checkbox" });
@@ -391,7 +493,7 @@ describe("local demo workspace", () => {
       "readonly",
     );
     expect(
-      DEMO_MODULES.find((item) => item.key === "users")?.fields.find(
+      ERP_MODULES.find((item) => item.key === "users")?.fields.find(
         (field) => field.key === "digitalSignature",
       )?.type,
     ).toBe("signature");
@@ -436,7 +538,8 @@ describe("local demo workspace", () => {
   });
 
   it("supports project procurement references and selecting an LPO or PO on invoices and deliveries", () => {
-    const module = (key: string) => DEMO_MODULES.find((item) => item.key === key);
+    resetRecordStore();
+    const module = (key: string) => ERP_MODULES.find((item) => item.key === key);
     const projects = module("projects");
     const invoices = module("invoices");
     const deliveries = module("deliveries");
@@ -446,6 +549,7 @@ describe("local demo workspace", () => {
       expect.objectContaining({ key: "procurementReference", label: "Proc. Ref. No." }),
     );
     expect(invoices?.fields.some((field) => field.key === "quotation")).toBe(false);
+    expect(invoices?.fields.some((field) => field.key === "customerOrder")).toBe(false);
     for (const transaction of [invoices, deliveries]) {
       expect(transaction?.fields).toContainEqual(
         expect.objectContaining({ key: "procurementReference", label: "Proc. Ref. No." }),
@@ -462,6 +566,31 @@ describe("local demo workspace", () => {
         options: ["LPO", "PO"],
       }),
     );
+    expect(getRecords("lpos")).toEqual([]);
+    expect(getRecords("customer-orders")).toEqual([]);
+  });
+
+  it("discards legacy browser demo data when hydrating SQLite state", () => {
+    resetRecordStore();
+    window.localStorage.setItem(
+      "pureflex-erp-demo:v1",
+      JSON.stringify({ projects: [{ id: "old" }] }),
+    );
+    window.localStorage.setItem(
+      "pureflex-erp-project-comments:v1",
+      JSON.stringify({ "project-1": [{ id: "old-comment" }] }),
+    );
+    window.localStorage.setItem("pureflex-theme", "dark");
+    window.localStorage.setItem("pureflex-preference:local-user:view:projects", '{"sort":{}}');
+
+    hydrateSqliteStore({ recordsByModule: {}, projectCommentsById: {} });
+
+    expect(getRecords("projects")).toEqual([]);
+    expect(getProjectComments("project-1")).toEqual([]);
+    expect(window.localStorage.getItem("pureflex-erp-demo:v1")).toBeNull();
+    expect(window.localStorage.getItem("pureflex-erp-project-comments:v1")).toBeNull();
+    expect(window.localStorage.getItem("pureflex-theme")).toBeNull();
+    expect(window.localStorage.getItem("pureflex-preference:local-user:view:projects")).toBeNull();
   });
 
   it("calculates receipt balance as invoice amount plus invoice outstanding less receipt total", () => {

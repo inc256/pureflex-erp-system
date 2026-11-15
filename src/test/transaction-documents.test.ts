@@ -1,13 +1,54 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { getDemoRecords, resetDemoData, saveDemoRecord } from "@/lib/demo-store";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getRecords, resetRecordStore, saveRecord } from "@/lib/record-store";
 import { createTransactionDocument } from "@/lib/transaction-documents";
 
+function getFirstRecord(module: string) {
+  const record = getRecords(module)[0];
+  if (!record) throw new Error(`No test record found for ${module}.`);
+  return record;
+}
+
 describe("transaction document data", () => {
-  afterEach(() => resetDemoData());
+  beforeEach(() => {
+    resetRecordStore();
+    const modules = [
+      "receipts",
+      "quotations",
+      "lpos",
+      "customer-orders",
+      "invoices",
+      "supplier-invoices",
+      "payment-vouchers",
+      "credit-notes",
+      "refunds",
+      "deliveries",
+    ];
+    for (const module of modules) {
+      saveRecord(module, {
+        reference: `${module.toUpperCase()}-TEST-001`,
+        title: `${module} test record`,
+        counterparty: "Lakeview Foods Ltd",
+        project: "Test project",
+        date: "2026-10-24",
+        currency: "UGX",
+        status: "Draft",
+        owner: "Test User",
+        lineItems: JSON.stringify([{ description: "Test item", quantity: 1, unitPrice: 100 }]),
+      });
+    }
+    saveRecord("customers", {
+      title: "Lakeview Foods Ltd",
+      counterparty: "Isaac Muwanga",
+      location: "Jinja",
+      owner: "isaac@lakeview.ug",
+    });
+    saveRecord("users", { title: "Test User", status: "Active" });
+  });
+
+  afterEach(() => resetRecordStore());
 
   it("creates printable invoice details and parses structured line items", () => {
-    resetDemoData();
-    const invoice = saveDemoRecord("invoices", {
+    const invoice = saveRecord("invoices", {
       reference: "INV-2026-999",
       title: "Test invoice",
       counterparty: "Acacia Health Group",
@@ -17,6 +58,7 @@ describe("transaction document data", () => {
       amount: 150_000,
       currency: "UGX",
       status: "Unpaid",
+      customerOrder: "CPO-2026-003",
       lineItems: JSON.stringify([
         { itemNo: "001", description: "Network equipment", quantity: 3, unitPrice: 50_000 },
       ]),
@@ -28,6 +70,10 @@ describe("transaction document data", () => {
     expect(document.number).toBe("INV-2026-999");
     expect(document.counterparty).toBe("Acacia Health Group");
     expect(document.metadata).not.toContainEqual({ label: "TIN", value: document.tin });
+    expect(document.metadata).not.toContainEqual({
+      label: "Customer PO",
+      value: "CPO-2026-003",
+    });
     expect(document.project).toBe("Kampala HQ network upgrade");
     expect(document.lines).toEqual([
       {
@@ -63,7 +109,7 @@ describe("transaction document data", () => {
       "deliveries",
     ];
     for (const module of modules) {
-      const record = getDemoRecords(module)[0];
+      const record = getFirstRecord(module);
       const document = createTransactionDocument(module, record);
       expect(document.number).toBe(record.reference);
       expect(document).not.toHaveProperty("status");
@@ -71,7 +117,7 @@ describe("transaction document data", () => {
   });
 
   it("creates purchase order documents without dates and hides quotation references on invoices", () => {
-    const purchaseOrder = saveDemoRecord("lpos", {
+    const purchaseOrder = saveRecord("lpos", {
       reference: "LPO-2026-900",
       title: "Network switches",
       orderType: "PO",
@@ -79,7 +125,7 @@ describe("transaction document data", () => {
       dueDate: "2026-11-28",
       status: "Draft",
     });
-    const invoice = saveDemoRecord("invoices", {
+    const invoice = saveRecord("invoices", {
       reference: "INV-2026-900",
       title: "Network switches",
       quotation: "QUO-2026-007",
@@ -87,9 +133,17 @@ describe("transaction document data", () => {
       date: "2026-10-28",
       status: "Draft",
     });
+    const quotation = saveRecord("quotations", {
+      reference: "QUO-2026-900",
+      title: "Network switches",
+      procurementReference: "PROC-2026-014",
+      date: "2026-10-28",
+      status: "Draft",
+    });
 
     const purchaseOrderDocument = createTransactionDocument("lpos", purchaseOrder);
     const invoiceDocument = createTransactionDocument("invoices", invoice);
+    const quotationDocument = createTransactionDocument("quotations", quotation);
 
     expect(purchaseOrderDocument.title).toBe("Purchase Order");
     expect(purchaseOrderDocument.dueDate).toBe("—");
@@ -97,6 +151,10 @@ describe("transaction document data", () => {
       expect.objectContaining({ label: "Document date" }),
     );
     expect(invoiceDocument.metadata).toContainEqual({
+      label: "Proc. Ref. No.",
+      value: "PROC-2026-014",
+    });
+    expect(quotationDocument.metadata).toContainEqual({
       label: "Proc. Ref. No.",
       value: "PROC-2026-014",
     });
@@ -109,8 +167,8 @@ describe("transaction document data", () => {
   });
 
   it("uses transaction-specific totals and adds sign-off fields where relevant", () => {
-    const receipt = createTransactionDocument("receipts", getDemoRecords("receipts")[0]);
-    const quotation = createTransactionDocument("quotations", getDemoRecords("quotations")[0]);
+    const receipt = createTransactionDocument("receipts", getFirstRecord("receipts"));
+    const quotation = createTransactionDocument("quotations", getFirstRecord("quotations"));
 
     expect(receipt.amountLabel).toBe("Amount received");
     expect(receipt).not.toHaveProperty("status");
@@ -119,10 +177,10 @@ describe("transaction document data", () => {
   });
 
   it("adds quotation attention details from the selected customer profile", () => {
-    const quotation = getDemoRecords("quotations").find(
+    const quotation = getRecords("quotations").find(
       (record) => record.counterparty === "Lakeview Foods Ltd",
     );
-    const customer = getDemoRecords("customers").find(
+    const customer = getRecords("customers").find(
       (record) => record.title === "Lakeview Foods Ltd",
     );
     if (!quotation || !customer) throw new Error("Quotation recipient test data is unavailable.");
@@ -141,15 +199,16 @@ describe("transaction document data", () => {
   });
 
   it("uses quotation attention fields and includes customer details on other documents", () => {
-    const customerRecord = getDemoRecords("customers").find(
+    const customerRecord = getRecords("customers").find(
       (record) => record.title === "Lakeview Foods Ltd",
     );
     if (!customerRecord) throw new Error("Customer test data is unavailable.");
     const customer = { ...customerRecord, taxNumber: "CLIENT-TIN-123" };
-    const quotation = saveDemoRecord("quotations", {
+    const quotation = saveRecord("quotations", {
       reference: "QUO-2026-994",
       title: "Monitoring deployment",
       counterparty: customer.title,
+      attentionName: "Procurement Manager",
       recipientLocation: "Jinja Industrial Area",
       recipientContact: "Isaac Muwanga",
       recipientEmail: "procurement@lakeview.ug",
@@ -158,7 +217,7 @@ describe("transaction document data", () => {
       status: "Draft",
       lineItems: JSON.stringify([{ description: "Monitoring", quantity: 1, unitPrice: 100 }]),
     });
-    const invoice = saveDemoRecord("invoices", {
+    const invoice = saveRecord("invoices", {
       reference: "INV-2026-994",
       title: "Monitoring deployment",
       counterparty: customer.title,
@@ -176,7 +235,7 @@ describe("transaction document data", () => {
     });
 
     expect(quoteDocument.attention).toEqual({
-      title: "",
+      title: "Procurement Manager",
       contact: "Isaac Muwanga",
       location: "Jinja Industrial Area",
       email: "procurement@lakeview.ug",
@@ -191,7 +250,7 @@ describe("transaction document data", () => {
   });
 
   it("labels a receipt's related invoice in its document metadata", () => {
-    const receipt = saveDemoRecord("receipts", {
+    const receipt = saveRecord("receipts", {
       reference: "RCT-2026-999",
       title: "Invoice payment",
       invoiceAllocation: "INV-2026-071",
@@ -209,8 +268,7 @@ describe("transaction document data", () => {
   });
 
   it("parses item tax and includes it in the line total", () => {
-    resetDemoData();
-    const invoice = saveDemoRecord("invoices", {
+    const invoice = saveRecord("invoices", {
       reference: "INV-2026-998",
       title: "Taxed items",
       date: "2026-10-24",
@@ -237,8 +295,7 @@ describe("transaction document data", () => {
   });
 
   it("parses multiple structured line items for detailed record display", () => {
-    resetDemoData();
-    const invoice = saveDemoRecord("invoices", {
+    const invoice = saveRecord("invoices", {
       reference: "INV-2026-997",
       title: "Data centre assessment",
       date: "2026-10-24",
@@ -277,7 +334,7 @@ describe("transaction document data", () => {
   });
 
   it("shows the quotation validity date without requiring a linked project", () => {
-    const record = saveDemoRecord("quotations", {
+    const record = saveRecord("quotations", {
       reference: "QUO-2026-999",
       title: "Independent quotation",
       validityDate: "2026-11-30",
@@ -292,16 +349,61 @@ describe("transaction document data", () => {
     expect(document.project).toBe("");
   });
 
+  it("keeps quotation costing inputs internal to the printed customer document", () => {
+    const quotation = saveRecord("quotations", {
+      reference: "QUO-2026-996",
+      title: "Costed equipment",
+      date: "2026-10-25",
+      amount: 120,
+      currency: "UGX",
+      status: "Draft",
+      lineItems: JSON.stringify([
+        {
+          description: "Equipment",
+          quantity: 1,
+          unitPrice: 120,
+          costing: {
+            enabled: true,
+            costPrice: "100",
+            freight: "0",
+            unbsRate: "0",
+            dutyRate: "0",
+            financingRate: "0",
+            markupRate: "20",
+          },
+        },
+      ]),
+    });
+
+    const document = createTransactionDocument("quotations", quotation);
+
+    expect(document.lines).toEqual([
+      expect.objectContaining({
+        description: "Equipment",
+        unitPrice: 120,
+        amount: 120,
+      }),
+    ]);
+    expect(document.lines[0]).not.toHaveProperty("costing");
+  });
+
   it("uses configured company details and the opted-in responsible user's signature", () => {
-    const invoice = getDemoRecords("invoices")[0];
+    const invoice = getRecords("invoices")[0];
     if (!invoice) throw new Error("Invoice test data is unavailable.");
     const signedInvoice = { ...invoice, useDigitalSignature: true };
-    const settings = getDemoRecords("settings").map((setting) => {
-      if (setting.title === "TIN") return { ...setting, description: "TIN-123456" };
-      if (setting.title === "Phone numbers") return { ...setting, description: "+256 700 000 000" };
-      return setting;
-    });
-    const users = getDemoRecords("users").map((user) =>
+    const settings = [
+      saveRecord("settings", {
+        title: "TIN",
+        description: "TIN-123456",
+        category: "Company profile",
+      }),
+      saveRecord("settings", {
+        title: "Phone numbers",
+        description: "+256 700 000 000",
+        category: "Company profile",
+      }),
+    ];
+    const users = getRecords("users").map((user) =>
       user.title === signedInvoice.owner
         ? {
             ...user,
@@ -323,9 +425,9 @@ describe("transaction document data", () => {
   });
 
   it("leaves a signature line available when digital signatures are disabled", () => {
-    const invoice = getDemoRecords("invoices")[0];
+    const invoice = getRecords("invoices")[0];
     if (!invoice) throw new Error("Invoice test data is unavailable.");
-    const users = getDemoRecords("users").map((user) =>
+    const users = getRecords("users").map((user) =>
       user.title === invoice.owner
         ? {
             ...user,
@@ -347,10 +449,10 @@ describe("transaction document data", () => {
   });
 
   it("uses delivery reference and invoice-style address details", () => {
-    const delivery = getDemoRecords("deliveries")[0];
+    const delivery = getRecords("deliveries")[0];
     if (!delivery) throw new Error("Delivery test data is unavailable.");
     const document = createTransactionDocument("deliveries", delivery, {
-      settings: getDemoRecords("settings"),
+      settings: getRecords("settings"),
     });
 
     expect(document.metadata).toContainEqual({ label: "Ref", value: delivery.reference });
@@ -358,17 +460,15 @@ describe("transaction document data", () => {
   });
 
   it("reads each bank field independently from settings", () => {
-    const invoice = getDemoRecords("invoices")[0];
+    const invoice = getRecords("invoices")[0];
     if (!invoice) throw new Error("Invoice test data is unavailable.");
 
-    const settings = getDemoRecords("settings").map((setting) => {
-      if (setting.title === "Bank account name")
-        return { ...setting, description: "Pureflex Trading Ltd" };
-      if (setting.title === "A/C") return { ...setting, description: "1234567890" };
-      if (setting.title === "Branch") return { ...setting, description: "Kampala" };
-      if (setting.title === "SWIFT") return { ...setting, description: "UGXUGK22" };
-      return setting;
-    });
+    const settings = [
+      saveRecord("settings", { title: "Bank account name", description: "Pureflex Trading Ltd" }),
+      saveRecord("settings", { title: "A/C", description: "1234567890" }),
+      saveRecord("settings", { title: "Branch", description: "Kampala" }),
+      saveRecord("settings", { title: "SWIFT", description: "UGXUGK22" }),
+    ];
 
     const document = createTransactionDocument("invoices", invoice, { settings });
 
@@ -381,10 +481,10 @@ describe("transaction document data", () => {
   });
 
   it("always includes the company TIN field and accepts PNG digital signatures only", () => {
-    const invoice = getDemoRecords("invoices")[0];
+    const invoice = getRecords("invoices")[0];
     if (!invoice) throw new Error("Invoice test data is unavailable.");
-    const settings = getDemoRecords("settings");
-    const users = getDemoRecords("users").map((user) =>
+    const settings = getRecords("settings");
+    const users = getRecords("users").map((user) =>
       user.title === invoice.owner
         ? { ...user, digitalSignature: "data:image/jpeg;base64,aGVsbG8=" }
         : user,
@@ -404,7 +504,7 @@ describe("transaction document data", () => {
       "refunds",
       "deliveries",
     ]) {
-      expect(createTransactionDocument(module, getDemoRecords(module)[0]).tin).toBe(
+      expect(createTransactionDocument(module, getFirstRecord(module)).tin).toBe(
         "Not set in Settings",
       );
     }

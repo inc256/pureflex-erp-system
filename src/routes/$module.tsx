@@ -1203,17 +1203,22 @@ function RecordDetailPage({
           }
         >
           <div className="min-w-0 space-y-4">
-            <nav aria-label={`${module.title} detail steps`}>
+            <nav
+              aria-label={`${module.title} detail steps`}
+              className="max-w-full overflow-x-auto pb-1 sm:overflow-visible"
+            >
               <ol
-                className="grid gap-2"
-                style={{ gridTemplateColumns: `repeat(${detailSteps.length}, minmax(0, 1fr))` }}
+                className="grid min-w-max gap-2 sm:min-w-0"
+                style={{
+                  gridTemplateColumns: `repeat(${detailSteps.length}, minmax(7rem, 1fr))`,
+                }}
               >
                 {detailSteps.map((step, index) => (
                   <li key={step}>
                     <button
                       type="button"
                       aria-current={detailStep === index ? "step" : undefined}
-                      className={`w-full rounded-lg border px-3 py-2 text-center text-xs font-medium sm:text-sm ${
+                      className={`min-w-28 rounded-lg border px-3 py-2 text-center text-xs font-medium sm:text-sm ${
                         detailStep === index
                           ? "border-primary bg-primary/10 text-primary"
                           : "text-muted-foreground hover:text-foreground"
@@ -2656,7 +2661,7 @@ function RecordFormDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={`max-h-[90vh] overflow-y-auto ${documentWizard ? "sm:max-w-5xl" : "sm:max-w-2xl"}`}
+        className={`max-h-[calc(100dvh-1rem)] overflow-y-auto ${documentWizard ? "sm:max-w-5xl" : "sm:max-w-2xl"}`}
       >
         <DialogHeader>
           <DialogTitle>
@@ -2673,16 +2678,21 @@ function RecordFormDialog({
           <DialogDescription>Changes are saved to the local SQLite database.</DialogDescription>
         </DialogHeader>
         {documentWizard && (
-          <nav aria-label={`${module.title} form steps`}>
+          <nav
+            aria-label={`${module.title} form steps`}
+            className="max-w-full overflow-x-auto pb-1 sm:overflow-visible"
+          >
             <ol
-              className="grid gap-2"
-              style={{ gridTemplateColumns: `repeat(${documentSteps.length}, minmax(0, 1fr))` }}
+              className="grid min-w-max gap-2 sm:min-w-0"
+              style={{
+                gridTemplateColumns: `repeat(${documentSteps.length}, minmax(7rem, 1fr))`,
+              }}
             >
               {documentSteps.map((step, index) => (
                 <li
                   key={step}
                   aria-current={formStep === index ? "step" : undefined}
-                  className={`rounded-lg border px-3 py-2 text-center text-xs font-medium sm:text-sm ${
+                  className={`min-w-28 rounded-lg border px-3 py-2 text-center text-xs font-medium sm:text-sm ${
                     formStep === index
                       ? "border-primary bg-primary/10 text-primary"
                       : formStep > index
@@ -4264,13 +4274,19 @@ function FieldControl({
               : "Not configured — set in System Settings")}
         </output>
       ) : field.type === "checkbox" && field.key === "useDigitalSignature" ? (
-        <Switch
-          id={id}
-          checked={Boolean(value)}
-          onCheckedChange={onChange}
-          disabled={disabled}
-          aria-label={field.label}
-        />
+        <div className="space-y-2">
+          <Switch
+            id={id}
+            checked={Boolean(value)}
+            onCheckedChange={onChange}
+            disabled={disabled}
+            aria-label={field.label}
+          />
+          <p className="text-xs font-normal text-muted-foreground">
+            When enabled, the document uses the responsible user's saved signature image. Turn it
+            off to leave a line for signing by hand.
+          </p>
+        </div>
       ) : field.type === "checkbox" ? (
         <input
           id={id}
@@ -4801,6 +4817,17 @@ function EditableDetailValue({
   useEffect(() => setDraft(value), [value]);
 
   if (!editing) {
+    if (field.key === "useDigitalSignature" && editable) {
+      return (
+        <div className="space-y-2">
+          <Switch checked={value === "true"} onCheckedChange={onSave} aria-label={field.label} />
+          <p className="text-xs text-muted-foreground">
+            Turn off to leave a line for signing by hand.
+          </p>
+        </div>
+      );
+    }
+
     return (
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0 break-words whitespace-pre-wrap">{display}</div>
@@ -4845,14 +4872,19 @@ function EditableDetailValue({
   return (
     <div className="flex items-start gap-2">
       {field.key === "useDigitalSignature" ? (
-        <Switch
-          checked={draft === "true"}
-          onCheckedChange={(checked) => {
-            onSave(checked);
-            setEditing(false);
-          }}
-          aria-label={field.label}
-        />
+        <div className="space-y-2">
+          <Switch
+            checked={draft === "true"}
+            onCheckedChange={(checked) => {
+              onSave(checked);
+              setEditing(false);
+            }}
+            aria-label={field.label}
+          />
+          <p className="text-xs text-muted-foreground">
+            Turn off to leave a line for signing by hand.
+          </p>
+        </div>
       ) : field.key === "lpo" && purchaseOrders ? (
         <LinkedPurchaseOrderSelect
           value={draft}

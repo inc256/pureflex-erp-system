@@ -7,6 +7,7 @@ import {
   ShoppingCart,
   Banknote,
   PackageCheck,
+  ClipboardList,
   Settings,
   UsersRound,
   type LucideIcon,
@@ -51,6 +52,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Administration",
     items: [
+      { title: "Audit History", url: "/audit", icon: ClipboardList, status: "local" },
       { title: "User Management", url: "/users", icon: UsersRound, status: "local" },
       { title: "System Settings", url: "/settings", icon: Settings, status: "local" },
     ],

@@ -739,12 +739,21 @@ export async function downloadTransactionPreviewPdf(
 }
 
 export async function printTransactionPreview(element: HTMLElement) {
-  const printWindow = window.open("", "_blank");
-  if (!printWindow) throw new Error("Allow pop-ups to print the document preview.");
+  const printFrame = document.createElement("iframe");
+  printFrame.title = "Transaction document print preview";
+  printFrame.setAttribute("aria-hidden", "true");
+  printFrame.tabIndex = -1;
+  printFrame.style.cssText = "position:fixed;width:0;height:0;border:0;left:0;bottom:0";
+  document.body.append(printFrame);
+  const printWindow = printFrame.contentWindow;
+  const printDocument = printFrame.contentDocument;
+  if (!printWindow || !printDocument) {
+    printFrame.remove();
+    throw new Error("The document could not be prepared for printing.");
+  }
 
   try {
     const pages = await renderTransactionPreviewPages(element);
-    const printDocument = printWindow.document;
     printDocument.title = "Transaction document";
     const style = printDocument.createElement("style");
     style.textContent =
@@ -763,11 +772,10 @@ export async function printTransactionPreview(element: HTMLElement) {
     });
 
     await Promise.all(images.map((image) => image.decode()));
-    printWindow.addEventListener("afterprint", () => printWindow.close(), { once: true });
-    printWindow.focus();
+    printWindow.addEventListener("afterprint", () => printFrame.remove(), { once: true });
     printWindow.print();
   } catch (error) {
-    printWindow.close();
+    printFrame.remove();
     throw error;
   }
 }

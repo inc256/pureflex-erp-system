@@ -347,6 +347,27 @@
   background-image: linear-gradient(90deg, var(--primary) 0 66%, var(--secondary) 66% 100%);
 }
 
+@media screen and (max-width: 1023px) {
+  .transaction-preview-scroll {
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  .transaction-preview-sheet {
+    width: 100%;
+    max-width: 100%;
+    min-height: 0;
+    height: auto;
+    overflow: visible;
+    padding: 1rem;
+  }
+
+  .transaction-preview-sheet .transaction-lines table {
+    min-width: 36rem;
+  }
+}
+
 @media screen and (min-width: 1536px) {
   .transaction-document-layout {
     --transaction-preview-scale: max(0.25, calc((100dvh - 12rem) / 297mm));

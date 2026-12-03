@@ -12,8 +12,8 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { hydrateSqliteStore } from "../lib/record-store";
-import { loadSqliteSnapshot } from "../lib/sqlite.functions";
+import { hydrateDemoStore } from "../lib/record-store";
+import { loadDemoSnapshot } from "../lib/demo.functions";
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -134,18 +134,18 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={200}>
-        <SqliteApp />
+        <DemoStoreApp />
         <Toaster richColors closeButton position="top-right" />
       </TooltipProvider>
     </QueryClientProvider>
   );
 }
 
-function SqliteApp() {
+function DemoStoreApp() {
   const [ready, setReady] = useState(false);
   const database = useQuery({
-    queryKey: ["sqlite-state"],
-    queryFn: () => loadSqliteSnapshot(),
+    queryKey: ["demo-state"],
+    queryFn: () => loadDemoSnapshot(),
     retry: false,
     staleTime: Infinity,
     enabled: typeof window !== "undefined",
@@ -153,30 +153,30 @@ function SqliteApp() {
 
   useEffect(() => {
     if (!database.data) return;
-    hydrateSqliteStore(database.data);
+    hydrateDemoStore(database.data);
     setReady(true);
   }, [database.data]);
 
   useEffect(() => {
     const handlePersistenceError = (event: Event) => {
       const message = (event as CustomEvent<string>).detail;
-      toast.error("Could not save changes to SQLite.", {
+      toast.error("Could not save demo changes to Supabase.", {
         description: message,
       });
     };
-    window.addEventListener("sqlite-persistence-error", handlePersistenceError);
-    return () => window.removeEventListener("sqlite-persistence-error", handlePersistenceError);
+    window.addEventListener("demo-persistence-error", handlePersistenceError);
+    return () => window.removeEventListener("demo-persistence-error", handlePersistenceError);
   }, []);
 
   if (database.isError) {
     const message =
       database.error instanceof Error
         ? database.error.message
-        : "The local SQLite database could not be opened.";
+        : "The Supabase demo database could not be opened.";
     return (
       <main className="flex min-h-screen items-center justify-center bg-background p-6">
         <section className="max-w-lg space-y-3 rounded-xl border bg-card p-6 shadow-sm">
-          <h1 className="text-lg font-semibold">SQLite database unavailable</h1>
+          <h1 className="text-lg font-semibold">Supabase demo database unavailable</h1>
           <p className="text-sm text-muted-foreground">{message}</p>
           <button
             type="button"
@@ -193,7 +193,7 @@ function SqliteApp() {
   if (!ready) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
-        Opening the local SQLite database…
+        Connecting to the Supabase demo database…
       </main>
     );
   }

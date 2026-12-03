@@ -66,10 +66,10 @@ import {
   getRecords,
   isValidReferenceFormat,
   getProjectComments,
-  flushSqliteWrites,
+  flushDemoWrites,
   getDefaultCurrency,
   getDefaultQuotationVatRate,
-  retrySqlitePersistence,
+  retryDemoPersistence,
   saveRecord,
   useProjectComments,
   useRecords,
@@ -358,7 +358,7 @@ function ModulePage({ module }: { module: ErpModule }) {
       description:
         "The file itself was not uploaded. Connect secure file storage before using real attachments.",
     });
-    toast.info("Saved file metadata to SQLite. File content is not stored.");
+    toast.info("Saved file metadata to the demo database. File content is not stored.");
     if (fileInput.current) fileInput.current.value = "";
   };
 
@@ -590,7 +590,9 @@ function ModulePage({ module }: { module: ErpModule }) {
     }
     archiveRecord(module.key, archiveTarget.id, archiveMode === "archive", archiveReason.trim());
     toast.success(
-      archiveMode === "archive" ? "Record archived in SQLite." : "Record restored in SQLite.",
+      archiveMode === "archive"
+        ? "Record archived in the demo database."
+        : "Record restored in the demo database.",
     );
     setArchiveTarget(null);
   }
@@ -614,7 +616,7 @@ function ModulePage({ module }: { module: ErpModule }) {
       setDeleteTarget(null);
       return;
     }
-    toast.success("Quotation permanently deleted from SQLite.");
+    toast.success("Quotation permanently deleted from the demo database.");
     setDeleteTarget(null);
   }
 
@@ -730,15 +732,15 @@ function ModulePage({ module }: { module: ErpModule }) {
 
       {module.action === "document" && (
         <p className="rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-foreground">
-          SQLite stores document metadata only. File content, previews, and secure downloads require
-          a separate file-storage service.
+          The demo database stores document metadata only. File content, previews, and secure
+          downloads require a separate file-storage service.
         </p>
       )}
       {module.action === "report" && (
         <div className="grid gap-3 sm:grid-cols-3">
           <Summary label="Reporting currency" value="UGX" />
           <Summary label="Calendar year" value="01 Jan – 31 Dec" />
-          <Summary label="Data status" value="Local SQLite database" />
+          <Summary label="Data status" value="Supabase demo database" />
         </div>
       )}
 
@@ -762,7 +764,7 @@ function ModulePage({ module }: { module: ErpModule }) {
             dir: module.action === "audit" ? "desc" : "asc",
           }}
           exportName={module.key}
-          viewKey={`sqlite:${module.key}`}
+          viewKey={`demo:${module.key}`}
           onRowClick={openRecord}
           rowClassName={(row) =>
             isOverdueRecord(row) || (module.key === "projects" && row.status === "Closed")
@@ -797,7 +799,7 @@ function ModulePage({ module }: { module: ErpModule }) {
             String(values["reason"] ?? "").trim() || undefined,
           );
           try {
-            await flushSqliteWrites();
+            await flushDemoWrites();
           } catch (error) {
             if (!editing) {
               setCreating(false);
@@ -805,7 +807,9 @@ function ModulePage({ module }: { module: ErpModule }) {
             }
             throw error;
           }
-          toast.success(editing ? "Changes saved to SQLite." : "Record added to SQLite.");
+          toast.success(
+            editing ? "Changes saved to the demo database." : "Record added to the demo database.",
+          );
           setCreating(false);
           setEditing(null);
           setEditingStep(0);
@@ -817,7 +821,7 @@ function ModulePage({ module }: { module: ErpModule }) {
           <DialogHeader>
             <DialogTitle>{details?.title ?? "Record details"}</DialogTitle>
             <DialogDescription>
-              {details?.reference || module.title} · SQLite record
+              {details?.reference || module.title} · demo database record
             </DialogDescription>
           </DialogHeader>
           {details && (
@@ -926,8 +930,8 @@ function ModulePage({ module }: { module: ErpModule }) {
           <DialogHeader>
             <DialogTitle>Delete quotation permanently?</DialogTitle>
             <DialogDescription>
-              {deleteTarget?.reference} will be removed from SQLite and cannot be restored. Its
-              deletion will remain in the audit history.
+              {deleteTarget?.reference} will be removed from the demo database and cannot be
+              restored. Its deletion will remain in the audit history.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1377,7 +1381,7 @@ function ProjectDetailPage({
     setTaggedUser("");
     setTaggedRecordIds([]);
     setRecordSearch("");
-    toast.success("Comment saved to SQLite.");
+    toast.success("Comment saved to the demo database.");
   };
 
   return (
@@ -1392,7 +1396,7 @@ function ProjectDetailPage({
         description={
           project
             ? `${project.reference} · ${project.counterparty || "No customer linked"}`
-            : "This project may have been removed from the SQLite database."
+            : "This project may have been removed from the demo database."
         }
         meta={
           project ? (
@@ -1943,19 +1947,19 @@ function SettingsDashboard({ records }: { records: ErpRecord[] }) {
         saveRecord("settings", { description: savedValues[record.id] }, record.id);
       });
       if (changedRecords.length) {
-        await flushSqliteWrites();
+        await flushDemoWrites();
       } else {
-        await retrySqlitePersistence();
+        await retryDemoPersistence();
       }
       persistedDrafts.current = { ...persistedDrafts.current, ...savedValues };
       setFailedGroups((current) => current.filter((title) => title !== groupTitle));
-      toast.success("Settings saved to SQLite.");
+      toast.success("Settings saved to the demo database.");
     } catch (error) {
       setFailedGroups((current) =>
         current.includes(groupTitle) ? current : [...current, groupTitle],
       );
-      toast.error("Settings could not be saved to SQLite.", {
-        description: error instanceof Error ? error.message : "The SQLite save failed.",
+      toast.error("Settings could not be saved to Supabase.", {
+        description: error instanceof Error ? error.message : "The Supabase save failed.",
       });
     } finally {
       setSavingGroup(null);
@@ -2651,8 +2655,8 @@ function RecordFormDialog({
     try {
       await onSave(savedValues);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "The SQLite save failed.";
-      setFormError(`Could not save this record to SQLite. ${message}`);
+      const message = error instanceof Error ? error.message : "The Supabase save failed.";
+      setFormError(`Could not save this record to the demo database. ${message}`);
     } finally {
       setIsSaving(false);
     }
@@ -2675,7 +2679,7 @@ function RecordFormDialog({
                   ? "New LPO / PO"
                   : `New ${module.title.toLowerCase().replace(/s$/, "")}`}
           </DialogTitle>
-          <DialogDescription>Changes are saved to the local SQLite database.</DialogDescription>
+          <DialogDescription>Changes are saved to the Supabase demo database.</DialogDescription>
         </DialogHeader>
         {documentWizard && (
           <nav

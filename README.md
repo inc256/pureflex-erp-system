@@ -1,8 +1,8 @@
 # Pureflex ERP
 
-Pureflex ERP stores its business records, settings, audit entries, notifications, project comments,
-and UI preferences in a local SQLite database. New databases receive required system-setting
-defaults when the app opens, but no sample business records are inserted.
+Pureflex ERP stores its demo business records, project comments, and UI preferences in one
+Supabase JSONB row. Required system-setting defaults are created when the app opens; no sample
+business records are inserted.
 
 ## Requirements
 
@@ -16,10 +16,6 @@ npm install
 npm run dev
 ```
 
-By default, the database is created at `data/pureflex.sqlite`. Set
-`PUREFLEX_SQLITE_PATH` to use a different absolute or working-directory-relative path.
-The `data` directory and SQLite database files are ignored by Git.
-
 For a production build:
 
 ```sh
@@ -27,16 +23,28 @@ npm run build
 npm start
 ```
 
-`npm start` serves the Node/Nitro build. The application does not use Supabase or require external
-database credentials.
+`npm start` serves the Node/Nitro build.
+
+## Supabase demo storage
+
+Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env` for local development and as server
+environment variables in Vercel. Apply the migrations in timestamp order. If
+`pureflex_demo_state` already exists, apply
+[`supabase/migrations/20261203173200_complete_pureflex_demo_state.sql`](./supabase/migrations/20261203173200_complete_pureflex_demo_state.sql)
+to add the singleton row, access controls, and restricted update functions.
+
+To transfer existing local records once after applying the SQL migration, run
+`node --env-file=.env scripts/migrate-sqlite-demo.mjs`. The script reads the local database without
+modifying it, refuses to overwrite a non-empty Supabase demo state, and reports only row counts.
+Keep the local database as a backup until you verify the migrated data.
+
+The service-role key must remain server-only: never give it a `VITE_` prefix or expose it in the
+browser. This demo has no authentication; anyone who can access the app can view and change its
+shared records. Do not use it for production or sensitive data.
 
 ## Data and access
 
-- Browser-stored ERP records from the former demo are discarded; they are not imported.
-- CSV imports and record edits are persisted to SQLite on the local server.
-- Authentication is disabled. Anyone who can reach the server can access or change its records;
-  bind it to a trusted local network and do not expose it publicly.
+- CSV imports, record edits, comments, and appearance preferences are persisted in Supabase.
+- Authentication is disabled; all visitors share the demo data.
 - Document records store metadata only. File bytes and secure file downloads require separate
   storage.
-- Back up the SQLite database file while the application is stopped, or use SQLite's online
-  backup facilities.

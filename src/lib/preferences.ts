@@ -1,9 +1,9 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { loadSqlitePreference, saveSqlitePreference } from "@/lib/sqlite.functions";
+import { loadDemoPreference, saveDemoPreference } from "@/lib/demo.functions";
 
-/** UI preferences persisted in the local SQLite database. */
+/** UI preferences persisted in the Supabase demo state. */
 export function usePreference<T>(key: string, fallback: T) {
   const qc = useQueryClient();
   const queryKey = ["preference", key];
@@ -13,7 +13,7 @@ export function usePreference<T>(key: string, fallback: T) {
     queryKey,
     enabled: typeof window !== "undefined",
     queryFn: async () => {
-      const raw = await loadSqlitePreference({ data: { key: storageKey } });
+      const raw = await loadDemoPreference({ data: { key: storageKey } });
       return raw ? (JSON.parse(raw) as T) : null;
     },
   });
@@ -24,13 +24,13 @@ export function usePreference<T>(key: string, fallback: T) {
       if (payload === undefined) {
         throw new Error("The preference value cannot be serialized.");
       }
-      await saveSqlitePreference({ data: { key: storageKey, payload } });
+      await saveDemoPreference({ data: { key: storageKey, payload } });
       return value;
     },
     onSuccess: (value) => qc.setQueryData(queryKey, value),
     onError: (error) => {
       toast.error("Could not save your preference.", {
-        description: error instanceof Error ? error.message : "The SQLite save failed.",
+        description: error instanceof Error ? error.message : "The Supabase save failed.",
       });
     },
   });
@@ -38,7 +38,7 @@ export function usePreference<T>(key: string, fallback: T) {
   useEffect(() => {
     if (!query.error) return;
     toast.error("Could not load your preference.", {
-      description: query.error instanceof Error ? query.error.message : "The SQLite read failed.",
+      description: query.error instanceof Error ? query.error.message : "The Supabase read failed.",
     });
   }, [query.error]);
 

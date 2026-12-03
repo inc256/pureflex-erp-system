@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { saveSqliteSnapshot } from "@/lib/sqlite.functions";
+import { saveDemoSnapshot } from "@/lib/demo.functions";
 import {
   ERP_MODULES,
   addProjectComment,
@@ -13,26 +13,26 @@ import {
   getProjectComments,
   getDefaultCurrency,
   getDefaultQuotationVatRate,
-  flushSqliteWrites,
-  hydrateSqliteStore,
+  flushDemoWrites,
+  hydrateDemoStore,
   isValidReferenceFormat,
   resetRecordStore,
   saveRecord,
 } from "@/lib/record-store";
 
-vi.mock("@/lib/sqlite.functions", () => ({
-  saveSqliteSnapshot: vi.fn(),
+vi.mock("@/lib/demo.functions", () => ({
+  saveDemoSnapshot: vi.fn(),
 }));
 
-describe("SQLite-backed ERP records", () => {
+describe("Supabase-backed demo ERP records", () => {
   afterEach(() => {
-    vi.mocked(saveSqliteSnapshot).mockReset();
+    vi.mocked(saveDemoSnapshot).mockReset();
     resetRecordStore();
   });
 
   it("seeds required settings defaults and preserves customized values", async () => {
-    vi.mocked(saveSqliteSnapshot).mockResolvedValue({ ok: true });
-    hydrateSqliteStore({ recordsByModule: {}, projectCommentsById: {} });
+    vi.mocked(saveDemoSnapshot).mockResolvedValue({ ok: true });
+    hydrateDemoStore({ recordsByModule: {}, projectCommentsById: {} });
 
     let settings = getRecords("settings");
     expect(settings.some((setting) => setting.title === "Company name")).toBe(true);
@@ -49,15 +49,15 @@ describe("SQLite-backed ERP records", () => {
         ),
       ).toBe(true);
     }
-    await flushSqliteWrites();
-    expect(saveSqliteSnapshot).toHaveBeenCalledTimes(1);
+    await flushDemoWrites();
+    expect(saveDemoSnapshot).toHaveBeenCalledTimes(1);
 
     const companyName = settings.find((setting) => setting.title === "Company name");
     if (!companyName) throw new Error("The default company-name setting was not created.");
     saveRecord("settings", { description: "Custom company name" }, companyName.id);
-    await flushSqliteWrites();
+    await flushDemoWrites();
     settings = getRecords("settings");
-    hydrateSqliteStore({ recordsByModule: { settings }, projectCommentsById: {} });
+    hydrateDemoStore({ recordsByModule: { settings }, projectCommentsById: {} });
 
     expect(
       getRecords("settings").filter((setting) => setting.title === "Company name"),
@@ -65,19 +65,19 @@ describe("SQLite-backed ERP records", () => {
     expect(
       getRecords("settings").find((setting) => setting.title === "Company name")?.description,
     ).toBe("Custom company name");
-    await flushSqliteWrites();
+    await flushDemoWrites();
   });
 
-  it("reports failed SQLite writes when the save is flushed", async () => {
-    const persistenceError = new Error("SQLite is unavailable.");
-    vi.mocked(saveSqliteSnapshot).mockResolvedValue({ ok: true });
-    hydrateSqliteStore({ recordsByModule: {}, projectCommentsById: {} });
-    await flushSqliteWrites();
-    vi.mocked(saveSqliteSnapshot).mockRejectedValueOnce(persistenceError);
+  it("reports failed Supabase writes when the save is flushed", async () => {
+    const persistenceError = new Error("Supabase is unavailable.");
+    vi.mocked(saveDemoSnapshot).mockResolvedValue({ ok: true });
+    hydrateDemoStore({ recordsByModule: {}, projectCommentsById: {} });
+    await flushDemoWrites();
+    vi.mocked(saveDemoSnapshot).mockRejectedValueOnce(persistenceError);
 
     saveRecord("users", { reference: "USR-2026-001", title: "Test User", status: "Active" });
 
-    await expect(flushSqliteWrites()).rejects.toBe(persistenceError);
+    await expect(flushDemoWrites()).rejects.toBe(persistenceError);
   });
 
   it("provides a local UI module for every sidebar destination", () => {
@@ -171,7 +171,7 @@ describe("SQLite-backed ERP records", () => {
     resetRecordStore();
     const created = saveRecord("projects", {
       reference: "PRJ-2026-999",
-      title: "SQLite test project",
+      title: "Demo test project",
       status: "Planning",
       dueDate: "2026-12-31",
     });
@@ -570,7 +570,7 @@ describe("SQLite-backed ERP records", () => {
     expect(getRecords("customer-orders")).toEqual([]);
   });
 
-  it("discards legacy browser demo data when hydrating SQLite state", () => {
+  it("discards legacy browser demo data when hydrating the Supabase state", () => {
     resetRecordStore();
     window.localStorage.setItem(
       "pureflex-erp-demo:v1",
@@ -583,7 +583,7 @@ describe("SQLite-backed ERP records", () => {
     window.localStorage.setItem("pureflex-theme", "dark");
     window.localStorage.setItem("pureflex-preference:local-user:view:projects", '{"sort":{}}');
 
-    hydrateSqliteStore({ recordsByModule: {}, projectCommentsById: {} });
+    hydrateDemoStore({ recordsByModule: {}, projectCommentsById: {} });
 
     expect(getRecords("projects")).toEqual([]);
     expect(getProjectComments("project-1")).toEqual([]);

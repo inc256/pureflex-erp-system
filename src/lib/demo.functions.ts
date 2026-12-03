@@ -1,53 +1,93 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { ErpRecord, ProjectComment } from "@/lib/record-store";
-import type { SqliteSnapshot } from "@/lib/sqlite-store.server";
+import type { Json } from "@/integrations/supabase/types";
 
-export const loadSqliteSnapshot = createServerFn({ method: "GET" }).handler(async () => {
-  const { readSqliteSnapshot } = await import("@/lib/sqlite-store.server");
-  return readSqliteSnapshot();
+export type DemoSnapshot = {
+  recordsByModule: Record<string, ErpRecord[]>;
+  projectCommentsById: Record<string, ProjectComment[]>;
+};
+
+export const loadDemoSnapshot = createServerFn({ method: "GET" }).handler(async () => {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const { data, error } = await supabaseAdmin
+    .from("pureflex_demo_state")
+    .select("state")
+    .eq("id", "global")
+    .single();
+  if (error) throw new Error(`Could not load demo data from Supabase: ${error.message}`);
+  if (!isDemoSnapshot(data.state)) {
+    throw new Error("The Supabase demo data has an invalid format.");
+  }
+  return data.state;
 });
 
-export const saveSqliteSnapshot = createServerFn({ method: "POST" })
-  .validator((input: unknown): SqliteSnapshot => {
-    if (!isSqliteSnapshot(input)) {
-      throw new Error("The SQLite record snapshot has an invalid format.");
+export const saveDemoSnapshot = createServerFn({ method: "POST" })
+  .validator((input: unknown): DemoSnapshot => {
+    if (!isDemoSnapshot(input)) {
+      throw new Error("The Supabase demo record snapshot has an invalid format.");
     }
     return input;
   })
   .handler(async ({ data }) => {
-    const { replaceSqliteSnapshot } = await import("@/lib/sqlite-store.server");
-    return replaceSqliteSnapshot(data);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { error } = await supabaseAdmin.rpc("replace_pureflex_demo_records", {
+      p_records: data.recordsByModule,
+      p_comments: data.projectCommentsById,
+    });
+    if (error) throw new Error(`Could not save demo data to Supabase: ${error.message}`);
+    return { ok: true };
   });
 
-export const loadSqlitePreference = createServerFn({ method: "GET" })
+export const loadDemoPreference = createServerFn({ method: "GET" })
   .validator((input: unknown): { key: string } => {
     if (!isObject(input) || !isPreferenceKey(input["key"])) {
-      throw new Error("The SQLite preference key is invalid.");
+      throw new Error("The demo preference key is invalid.");
     }
     return { key: input["key"] };
   })
   .handler(async ({ data }) => {
-    const { readSqlitePreference } = await import("@/lib/sqlite-store.server");
-    return readSqlitePreference(data.key);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: row, error } = await supabaseAdmin
+      .from("pureflex_demo_state")
+      .select("state")
+      .eq("id", "global")
+      .single();
+    if (error) throw new Error(`Could not load demo preference from Supabase: ${error.message}`);
+    if (!isObject(row.state)) {
+      throw new Error("The Supabase demo data has an invalid format.");
+    }
+    const preferences = row.state["preferences"];
+    if (preferences === undefined) return null;
+    if (!isObject(preferences)) {
+      throw new Error("The Supabase demo preferences have an invalid format.");
+    }
+    const value = preferences[data.key];
+    return value === undefined ? null : JSON.stringify(value);
   });
 
-export const saveSqlitePreference = createServerFn({ method: "POST" })
+export const saveDemoPreference = createServerFn({ method: "POST" })
   .validator((input: unknown): { key: string; payload: string | null } => {
     if (!isObject(input) || !isPreferenceKey(input["key"])) {
-      throw new Error("The SQLite preference key is invalid.");
+      throw new Error("The demo preference key is invalid.");
     }
     const payload = input["payload"];
     if (payload !== null && !isJsonString(payload)) {
-      throw new Error("The SQLite preference value has an invalid format.");
+      throw new Error("The demo preference value has an invalid format.");
     }
     return { key: input["key"], payload };
   })
   .handler(async ({ data }) => {
-    const { writeSqlitePreference } = await import("@/lib/sqlite-store.server");
-    return writeSqlitePreference(data.key, data.payload);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const payload: Json | null = data.payload === null ? null : JSON.parse(data.payload);
+    const { error } = await supabaseAdmin.rpc("set_pureflex_demo_preference", {
+      p_key: data.key,
+      p_payload: payload,
+    });
+    if (error) throw new Error(`Could not save demo preference to Supabase: ${error.message}`);
+    return { ok: true };
   });
 
-function isSqliteSnapshot(value: unknown): value is SqliteSnapshot {
+function isDemoSnapshot(value: unknown): value is DemoSnapshot {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Record<string, unknown>;
   const records = candidate["recordsByModule"];

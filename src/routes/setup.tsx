@@ -15,13 +15,13 @@ function SetupPage() {
   return (
     <AuthLayout
       title="First-time setup"
-      description="Authentication is not enabled for this local SQLite workspace."
+      description="Authentication is not enabled for this Supabase demo workspace."
     >
       <div className="space-y-4">
         <Alert>
           <DatabaseZap className="size-4" />
           <AlertDescription>
-            No account setup is required. Protect the local server from network access.
+            No account setup is required. Do not store sensitive or production data in this demo.
           </AlertDescription>
         </Alert>
         <Button className="w-full" onClick={() => router.history.push("/dashboard")}>

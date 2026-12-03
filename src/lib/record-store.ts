@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { saveSqliteSnapshot } from "@/lib/sqlite.functions";
-import type { SqliteSnapshot } from "@/lib/sqlite-store.server";
+import { saveDemoSnapshot, type DemoSnapshot } from "@/lib/demo.functions";
 
 export type ErpField = {
   key: string;
@@ -889,7 +888,7 @@ function createMissingDefaultSettings(existing: ErpRecord[]) {
 const serverState = createInitialState();
 let recordsByModule = serverState;
 let projectCommentsById: Record<string, ProjectComment[]> = {};
-let sqliteLoaded = false;
+let demoStoreLoaded = false;
 let persistenceQueue = Promise.resolve();
 let persistenceError: unknown = null;
 let hasPersistenceError = false;
@@ -917,36 +916,36 @@ function clearLegacyBrowserRecords() {
 
 function persistAndNotify() {
   notify();
-  if (!sqliteLoaded || typeof window === "undefined") return;
+  if (!demoStoreLoaded || typeof window === "undefined") return;
 
-  const snapshot: SqliteSnapshot = JSON.parse(
+  const snapshot: DemoSnapshot = JSON.parse(
     JSON.stringify({ recordsByModule, projectCommentsById }),
-  ) as SqliteSnapshot;
+  ) as DemoSnapshot;
   persistenceQueue = persistenceQueue.then(async () => {
-    await saveSqliteSnapshot({ data: snapshot });
+    await saveDemoSnapshot({ data: snapshot });
     persistenceError = null;
     hasPersistenceError = false;
   });
   persistenceQueue = persistenceQueue.catch((error: unknown) => {
     persistenceError = error;
     hasPersistenceError = true;
-    console.error("Unable to persist ERP records to SQLite.", error);
-    const message = error instanceof Error ? error.message : "The SQLite save failed.";
-    window.dispatchEvent(new CustomEvent("sqlite-persistence-error", { detail: message }));
+    console.error("Unable to persist ERP demo data to Supabase.", error);
+    const message = error instanceof Error ? error.message : "The Supabase save failed.";
+    window.dispatchEvent(new CustomEvent("demo-persistence-error", { detail: message }));
   });
 }
 
-export async function flushSqliteWrites() {
+export async function flushDemoWrites() {
   await persistenceQueue;
   if (hasPersistenceError) throw persistenceError;
 }
 
-export async function retrySqlitePersistence() {
+export async function retryDemoPersistence() {
   persistAndNotify();
-  await flushSqliteWrites();
+  await flushDemoWrites();
 }
 
-export function hydrateSqliteStore(snapshot: SqliteSnapshot) {
+export function hydrateDemoStore(snapshot: DemoSnapshot) {
   const emptyState = createInitialState();
   for (const [moduleKey, records] of Object.entries(snapshot.recordsByModule)) {
     if (moduleKey in emptyState) emptyState[moduleKey] = records;
@@ -955,7 +954,7 @@ export function hydrateSqliteStore(snapshot: SqliteSnapshot) {
   emptyState["settings"] = [...(emptyState["settings"] ?? []), ...missingSettings];
   recordsByModule = emptyState;
   projectCommentsById = snapshot.projectCommentsById;
-  sqliteLoaded = true;
+  demoStoreLoaded = true;
   clearLegacyBrowserRecords();
   if (missingSettings.length) {
     persistAndNotify();
@@ -1390,7 +1389,7 @@ export function deleteRecord(moduleKey: string, id: string) {
 export function resetRecordStore() {
   recordsByModule = createInitialState();
   projectCommentsById = {};
-  sqliteLoaded = false;
+  demoStoreLoaded = false;
   persistenceError = null;
   hasPersistenceError = false;
   clearLegacyBrowserRecords();

@@ -8,6 +8,24 @@ export type Database = {
   };
   public: {
     Tables: {
+      pureflex_demo_state: {
+        Row: {
+          id: string;
+          state: Json;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          state?: Json;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          state?: Json;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
       audit_log: {
         Row: {
           action: string;
@@ -1037,6 +1055,18 @@ export type Database = {
       };
     };
     Functions: {
+      replace_pureflex_demo_state: {
+        Args: { p_state: Json };
+        Returns: undefined;
+      };
+      replace_pureflex_demo_records: {
+        Args: { p_comments: Json; p_records: Json };
+        Returns: undefined;
+      };
+      set_pureflex_demo_preference: {
+        Args: { p_key: string; p_payload: Json | null };
+        Returns: undefined;
+      };
       change_project_deadline: {
         Args: { _deadline: string; _project_id: string; _reason: string };
         Returns: undefined;

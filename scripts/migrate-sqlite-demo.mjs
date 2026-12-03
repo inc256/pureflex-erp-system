@@ -37,11 +37,7 @@ try {
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: current, error: readError } = await supabase
-    .from("pureflex_demo_state")
-    .select("state")
-    .eq("id", "global")
-    .single();
+  const { data: current, error: readError } = await supabase.rpc("get_pureflex_demo_state");
   if (readError) {
     throw new Error(`Could not read the Supabase demo state: ${readError.message}`);
   }

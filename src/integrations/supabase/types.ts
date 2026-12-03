@@ -1055,6 +1055,10 @@ export type Database = {
       };
     };
     Functions: {
+      get_pureflex_demo_state: {
+        Args: never;
+        Returns: Json;
+      };
       replace_pureflex_demo_state: {
         Args: { p_state: Json };
         Returns: undefined;

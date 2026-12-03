@@ -9,16 +9,12 @@ export type DemoSnapshot = {
 
 export const loadDemoSnapshot = createServerFn({ method: "GET" }).handler(async () => {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data, error } = await supabaseAdmin
-    .from("pureflex_demo_state")
-    .select("state")
-    .eq("id", "global")
-    .single();
+  const { data, error } = await supabaseAdmin.rpc("get_pureflex_demo_state");
   if (error) throw new Error(`Could not load demo data from Supabase: ${error.message}`);
-  if (!isDemoSnapshot(data.state)) {
+  if (!isDemoSnapshot(data)) {
     throw new Error("The Supabase demo data has an invalid format.");
   }
-  return data.state;
+  return data;
 });
 
 export const saveDemoSnapshot = createServerFn({ method: "POST" })
@@ -47,16 +43,12 @@ export const loadDemoPreference = createServerFn({ method: "GET" })
   })
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: row, error } = await supabaseAdmin
-      .from("pureflex_demo_state")
-      .select("state")
-      .eq("id", "global")
-      .single();
+    const { data: state, error } = await supabaseAdmin.rpc("get_pureflex_demo_state");
     if (error) throw new Error(`Could not load demo preference from Supabase: ${error.message}`);
-    if (!isObject(row.state)) {
+    if (!isObject(state)) {
       throw new Error("The Supabase demo data has an invalid format.");
     }
-    const preferences = row.state["preferences"];
+    const preferences = state["preferences"];
     if (preferences === undefined) return null;
     if (!isObject(preferences)) {
       throw new Error("The Supabase demo preferences have an invalid format.");

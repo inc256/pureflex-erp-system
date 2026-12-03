@@ -31,7 +31,9 @@ Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env` for local developme
 environment variables in Vercel. Apply the migrations in timestamp order. If
 `pureflex_demo_state` already exists, apply
 [`supabase/migrations/20261203173200_complete_pureflex_demo_state.sql`](./supabase/migrations/20261203173200_complete_pureflex_demo_state.sql)
-to add the singleton row, access controls, and restricted update functions.
+to add the singleton row, access controls, and restricted update functions, then apply
+[`supabase/migrations/20261203174400_read_pureflex_demo_state_via_rpc.sql`](./supabase/migrations/20261203174400_read_pureflex_demo_state_via_rpc.sql)
+to add the restricted state-read function.
 
 To transfer existing local records once after applying the SQL migration, run
 `node --env-file=.env scripts/migrate-sqlite-demo.mjs`. The script reads the local database without

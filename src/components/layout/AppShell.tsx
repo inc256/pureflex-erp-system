@@ -7,7 +7,6 @@ import { GlobalSearch } from "@/components/layout/GlobalSearch";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { AccountMenu } from "@/components/layout/AccountMenu";
 import { useCurrentUser } from "@/lib/session";
-import { ThemeToggle } from "@/components/layout/ThemeToggle";
 
 export function AppShell({ children }: { children?: ReactNode }) {
   const { data: me } = useCurrentUser();
@@ -24,7 +23,6 @@ export function AppShell({ children }: { children?: ReactNode }) {
             <Separator orientation="vertical" className="mx-0.5 h-5 shrink-0 sm:mx-1" />
             <div className="min-w-0 flex-1" />
             <GlobalSearch />
-            <ThemeToggle />
             <NotificationBell />
             <AccountMenu me={me} />
           </header>

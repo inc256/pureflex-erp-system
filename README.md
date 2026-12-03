@@ -1,8 +1,8 @@
 # Pureflex ERP
 
-Pureflex ERP stores its demo business records, project comments, and UI preferences in one
-Supabase JSONB row. Required system-setting defaults are created when the app opens; no sample
-business records are inserted.
+Pureflex ERP stores its demo business records and project comments in one Supabase JSONB row.
+The appearance is fixed to light mode for now. Required system-setting defaults are created when
+the app opens; no sample business records are inserted.
 
 ## Requirements
 
@@ -31,11 +31,15 @@ Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env` for local developme
 environment variables in Vercel. Apply the migrations in timestamp order. If
 `pureflex_demo_state` already exists, apply
 [`supabase/migrations/20261203173200_complete_pureflex_demo_state.sql`](./supabase/migrations/20261203173200_complete_pureflex_demo_state.sql)
-to add the singleton row, access controls, and restricted update functions, then apply
+to add the singleton row, access controls, and update functions. Then apply
 [`supabase/migrations/20261203174400_read_pureflex_demo_state_via_rpc.sql`](./supabase/migrations/20261203174400_read_pureflex_demo_state_via_rpc.sql)
-to add the restricted state-read function.
+to add the state-read function, followed by
+[`supabase/migrations/20261203175300_allow_public_read_of_pureflex_demo_state.sql`](./supabase/migrations/20261203175300_allow_public_read_of_pureflex_demo_state.sql)
+and
+[`supabase/migrations/20261203175600_allow_public_demo_mutations.sql`](./supabase/migrations/20261203175600_allow_public_demo_mutations.sql)
+to permit public demo reads and edits.
 
-To transfer existing local records once after applying the SQL migration, run
+To transfer existing local records once after applying the migrations, run
 `node --env-file=.env scripts/migrate-sqlite-demo.mjs`. The script reads the local database without
 modifying it, refuses to overwrite a non-empty Supabase demo state, and reports only row counts.
 Keep the local database as a backup until you verify the migrated data.
@@ -46,7 +50,8 @@ shared records. Do not use it for production or sensitive data.
 
 ## Data and access
 
-- CSV imports, record edits, comments, and appearance preferences are persisted in Supabase.
+- CSV imports, record edits, and comments are persisted in Supabase.
 - Authentication is disabled; all visitors share the demo data.
+- Demo-state read, record, and preference RPCs are executable by `anon` and `authenticated`, matching the unauthenticated shared-demo behavior. Anyone can edit this demo data, so do not store sensitive or production data here. Full-state import remains restricted to `service_role`.
 - Document records store metadata only. File bytes and secure file downloads require separate
   storage.

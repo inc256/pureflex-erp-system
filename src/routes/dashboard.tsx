@@ -6,16 +6,14 @@ import {
   BriefcaseBusiness,
   CalendarClock,
   CircleAlert,
-  Activity,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { closeOverdueProjects, useRecords, type ErpRecord } from "@/lib/record-store";
-import { formatDate, formatDateTime, formatMoney, todayEAT } from "@/lib/format";
+import { formatDate, formatMoney, todayEAT } from "@/lib/format";
 
 export const Route = createFileRoute("/dashboard")({
   ssr: false,
@@ -48,26 +46,6 @@ function DashboardPage() {
   const issues = useRecords("issues").filter(
     (row) => !row.archived && row.status !== "Resolved" && row.status !== "Closed",
   );
-  const quotations = activeDocuments(useRecords("quotations"), ["Accepted", "Declined", "Expired"]);
-  const purchaseOrders = activeDocuments(useRecords("lpos"), ["Closed", "Cancelled", "Received"]);
-  const customerInvoices = activeDocuments(useRecords("invoices"), ["Paid", "Voided"]);
-  const paymentVouchers = activeDocuments(useRecords("payment-vouchers"), [
-    "Paid",
-    "Rejected",
-    "Void",
-  ]);
-  const deliveries = activeDocuments(useRecords("deliveries"), ["Delivered", "Cancelled"]);
-  const recentActivities = useRecords("audit")
-    .slice()
-    .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
-    .slice(0, 10);
-  const activeDocumentGroups: ActiveDocumentGroup[] = [
-    { title: "Quotations", moduleKey: "quotations", rows: quotations },
-    { title: "LPO & PO", moduleKey: "lpos", rows: purchaseOrders },
-    { title: "Customer invoices", moduleKey: "invoices", rows: customerInvoices },
-    { title: "Payment vouchers", moduleKey: "payment-vouchers", rows: paymentVouchers },
-    { title: "Delivery notes", moduleKey: "deliveries", rows: deliveries },
-  ];
   const dueProjects = projects
     .filter((project) => project.dueDate && !["Completed", "Cancelled"].includes(project.status))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -145,38 +123,6 @@ function DashboardPage() {
         </div>
       </section>
 
-      <section aria-labelledby="dashboard-documents" className="mt-6 space-y-3">
-        <div>
-          <h2 id="dashboard-documents" className="text-sm font-semibold">
-            Documents & activity
-          </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Review open transaction documents and recent record changes.
-          </p>
-        </div>
-        <Tabs defaultValue="documents" className="space-y-4">
-          <TabsList aria-label="Dashboard sections">
-            <TabsTrigger value="documents">Active documents</TabsTrigger>
-            <TabsTrigger value="activities">Recent activities</TabsTrigger>
-          </TabsList>
-          <TabsContent value="documents">
-            <ActiveDocumentTabs
-              groups={activeDocumentGroups}
-              onOpen={(moduleKey, id) =>
-                router.history.push(`/${moduleKey}?record=${encodeURIComponent(id)}`)
-              }
-              onViewAll={(moduleKey) => router.history.push(`/${moduleKey}`)}
-            />
-          </TabsContent>
-          <TabsContent value="activities">
-            <RecentActivitiesCard
-              rows={recentActivities}
-              onOpen={() => router.history.push("/audit")}
-            />
-          </TabsContent>
-        </Tabs>
-      </section>
-
       <section aria-labelledby="overview-work" className="mt-6 space-y-3">
         <div>
           <h2 id="overview-work" className="text-sm font-semibold">
@@ -192,142 +138,6 @@ function DashboardPage() {
         </div>
       </section>
     </div>
-  );
-}
-
-type ActiveDocumentGroup = {
-  title: string;
-  moduleKey: string;
-  rows: ErpRecord[];
-};
-
-function activeDocuments(records: ErpRecord[], inactiveStatuses: string[]) {
-  const inactive = new Set(inactiveStatuses.map((status) => status.toLowerCase()));
-  return records
-    .filter((record) => !record.archived && !inactive.has(record.status.toLowerCase()))
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-}
-
-function ActiveDocumentTabs({
-  groups,
-  onOpen,
-  onViewAll,
-}: {
-  groups: ActiveDocumentGroup[];
-  onOpen: (moduleKey: string, id: string) => void;
-  onViewAll: (moduleKey: string) => void;
-}) {
-  return (
-    <Tabs defaultValue={groups[0]?.moduleKey ?? ""} className="space-y-3">
-      <TabsList aria-label="Document types" className="h-auto w-full flex-wrap justify-start gap-1">
-        {groups.map((group) => (
-          <TabsTrigger key={group.moduleKey} value={group.moduleKey}>
-            {group.title} <span className="ml-1 text-xs">({group.rows.length})</span>
-          </TabsTrigger>
-        ))}
-      </TabsList>
-      {groups.map((group) => (
-        <TabsContent key={group.moduleKey} value={group.moduleKey}>
-          <Card>
-            <CardHeader className="flex flex-row items-start justify-between space-y-0">
-              <div>
-                <CardTitle className="text-base">{group.title}</CardTitle>
-                <CardDescription>{group.rows.length} active</CardDescription>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => onViewAll(group.moduleKey)}
-              >
-                View all
-              </Button>
-            </CardHeader>
-            <CardContent>
-              {group.rows.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  No active {group.title.toLowerCase()}.
-                </p>
-              ) : (
-                <ul className="divide-y">
-                  {group.rows.map((row) => (
-                    <li key={row.id}>
-                      <button
-                        type="button"
-                        onClick={() => onOpen(group.moduleKey, row.id)}
-                        className="flex w-full min-w-0 items-center justify-between gap-3 py-3 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium">{row.title}</span>
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {group.moduleKey === "lpos"
-                              ? `${String(row["orderType"] || "LPO")} · `
-                              : ""}
-                            {row.reference}
-                            {row.counterparty ? ` · ${row.counterparty}` : ""}
-                          </span>
-                        </span>
-                        <span className="shrink-0 text-right">
-                          <StatusBadge label={row.status || "Active"} tone="neutral" />
-                          <span className="mt-1 block text-xs text-muted-foreground">
-                            {formatDate(row.dueDate || row.date)}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-      ))}
-    </Tabs>
-  );
-}
-
-function RecentActivitiesCard({ rows, onOpen }: { rows: ErpRecord[]; onOpen: () => void }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Activity className="size-4" /> Recent activities
-        </CardTitle>
-        <CardDescription>Latest changes recorded across the system</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No recent activities.</p>
-        ) : (
-          <ul className="divide-y">
-            {rows.map((row) => (
-              <li key={row.id}>
-                <button
-                  type="button"
-                  onClick={onOpen}
-                  className="flex w-full items-start justify-between gap-3 py-3 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="min-w-0">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <StatusBadge label={row.category || "Activity"} tone="neutral" />
-                      <span className="truncate text-sm font-medium">{row.title}</span>
-                    </span>
-                    <span className="mt-1 block text-xs text-muted-foreground">
-                      {row.counterparty}
-                      {row.description ? ` · ${row.description}` : ""}
-                      {row.owner ? ` · by ${row.owner}` : ""}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-right text-xs text-muted-foreground">
-                    {formatDateTime(row.date)}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
   );
 }
 

@@ -6,8 +6,16 @@
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
+const cloudflareDeployment =
+  process.env.CF_PAGES === "1" ||
+  process.env.npm_lifecycle_event === "build:cloudflare" ||
+  process.env.CLOUDFLARE === "1" ||
+  process.env.CLOUDFLARE_PAGES === "1";
+
 export default defineConfig({
-  nitro: { preset: process.env.VERCEL ? "vercel" : "node-server" },
+  nitro: {
+    preset: cloudflareDeployment ? "cloudflare-pages" : process.env.VERCEL ? "vercel" : "node-server",
+  },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this

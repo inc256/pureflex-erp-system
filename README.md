@@ -25,6 +25,32 @@ npm start
 
 `npm start` serves the Node/Nitro build.
 
+## Cloudflare Pages
+
+The build automatically selects the `cloudflare-pages` Nitro preset when Cloudflare Pages
+environment variables are present. For a Cloudflare Pages project, use:
+
+```text
+Framework preset: None
+Build command: npm run build:cloudflare
+Build output directory: dist
+Node.js version: 24
+```
+
+Configure these variables in the Cloudflare Pages project settings:
+
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY` (server-side only)
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_PUBLISHABLE_KEY`
+
+Preview a Cloudflare build locally with:
+
+```sh
+npm run build:cloudflare
+npm run preview:cloudflare
+```
+
 ## Supabase demo storage
 
 Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env` for local development and as server

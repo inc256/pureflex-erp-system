@@ -10,6 +10,8 @@
     "dev": "vite dev",
     "build": "vite build",
     "build:dev": "vite build --mode development",
+    "build:cloudflare": "vite build",
+    "preview:cloudflare": "npx wrangler pages dev dist",
     "preview": "node .output/server/index.mjs",
     "start": "node .output/server/index.mjs",
     "lint": "eslint .",

@@ -39,10 +39,27 @@ Node.js version: 24
 
 Configure these variables in the Cloudflare Pages project settings:
 
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY` (server-side only)
-- `VITE_SUPABASE_URL`
-- `VITE_SUPABASE_PUBLISHABLE_KEY`
+### Public browser variables
+
+- `VITE_SUPABASE_URL`: Supabase project URL. Configure for both production and preview
+  environments.
+- `VITE_SUPABASE_PUBLISHABLE_KEY`: Supabase publishable/anonymous key. This is intended for
+  browser use and must be configured for both production and preview environments.
+
+### Private server variables
+
+- `SUPABASE_URL`: Supabase project URL used by server functions. Configure for production and
+  preview environments.
+- `SUPABASE_PUBLISHABLE_KEY`: Publishable key used by server-side auth verification. Configure for
+  production and preview environments.
+- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service-role key used only by trusted server functions.
+  Configure as a secret for production and preview environments. Never add this key to a `VITE_`
+  variable or use it in browser code.
+
+Use the same Supabase project values in production and preview unless the preview environment is
+intentionally testing a separate Supabase project. Cloudflare environment variables are build
+bindings plus runtime bindings for server functions in this configuration.
+
 
 Preview a Cloudflare build locally with:
 
